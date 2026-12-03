@@ -15,6 +15,10 @@ Das Gateway kann zusätzlich zur offiziellen Integration API die inoffizielle Pr
 
 **Nacharbeiten am Beitrag:** Passwort/Token erscheinen nicht mehr im Debug, Retry-/Semaphore-Logik der HTTP-Schicht korrigiert (Endlos-Retry, Mehrfach-Freigabe), invertierte Vergleiche beim Wiederherstellen von Mikrofon/Aufzeichnung behoben.
 
+### Alarmprofile mit Protect 7.4 (globaler Alarm-Manager)
+
+Mit Protect 7.4 und UniFi OS 6.1 stellt Ubiquiti alle Anlagen auf den globalen Alarm-Manager um ("Automations" / "Alarm Security"); die bisherigen lokalen Endpunkte antworten dann nur noch mit einem Fehler und das Modul zeigte keine Profile mehr. **UnifiProtectAlarmProfiles** unterstützt jetzt beide Betriebsarten und erkennt sie automatisch am NVR-Flag `useExternalAlarmManager`: Im globalen Modus werden die Profile über `/external/arm-profiles` gelesen und einzeln scharf/unscharf geschaltet. Variablen, Statuswerte und Kachel bleiben unverändert; während des Scharf-/Unscharfschaltens wird der Zustand automatisch im 5-Sekunden-Takt nachgeführt.
+
 ### Weitere Änderungen
 
 - **UP-AirQuality über die inoffizielle API:** Die Integration API liefert die Luftqualitätswerte des Vape/Air-Quality-Sensors weiterhin nicht — das Modul liest sie jetzt über die inoffizielle API aus (gleiche Abruf-Strategie wie bei den Kameras). Die Werte liegen im Block "Inoffizielle API" und sind einzeln aktivierbar. Neu dabei: der Messwert **NOX** (Stickoxide), den die inoffizielle API zusätzlich bereitstellt.

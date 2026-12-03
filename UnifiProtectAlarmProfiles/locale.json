@@ -2,7 +2,6 @@
     "translations": {
         "de": {
             "UniFi Protect Alarm Profiles": "UniFi Protect Alarmprofile",
-            "Arm profiles are only available when using the local alarm manager.": "Alarmprofile sind nur bei Verwendung des lokalen Alarm-Managers verfügbar.",
             "Update interval (s) -> 0=Off": "Aktualisierungsintervall (s) -> 0=Aus",
             "Available Alarm Profiles": "Verfügbare Alarmprofile",
             "Alarm Profile": "Alarmprofil",
@@ -34,7 +33,12 @@
             "d": "T",
             "h": "Std",
             "min": "Min",
-            "since %s": "seit %s"
+            "since %s": "seit %s",
+            "Supports the local alarm manager and the global alarm manager (Protect 7.4 and newer). The mode is detected automatically.": "Unterstützt den lokalen Alarm-Manager und den globalen Alarm-Manager (ab Protect 7.4). Die Betriebsart wird automatisch erkannt.",
+            "Detected mode: ": "Erkannte Betriebsart: ",
+            "Global alarm manager": "Globaler Alarm-Manager",
+            "Local alarm manager": "Lokaler Alarm-Manager",
+            "Please select an alarm profile before arming.": "Bitte vor dem Scharfschalten ein Alarmprofil auswählen."
         }
     }
 }

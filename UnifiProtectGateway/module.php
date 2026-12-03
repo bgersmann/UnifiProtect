@@ -346,6 +346,15 @@ declare(strict_types=1);
 					case "getNvrs":
 						$array = $this->getNvrs();
 						return serialize($array);
+					case "getAlarmState":
+						$array = $this->getAlarmState();
+						return serialize($array);
+					case "armExternalProfile":
+						$array = $this->armExternalProfile($data->Param1);
+						return serialize($array);
+					case "disarmExternalProfile":
+						$array = $this->disarmExternalProfile($data->Param1);
+						return serialize($array);
 					case "privApi_isEnabled":
 						// Fuer die Geraete-Konfiguration: ist die inoffizielle API im Gateway hinterlegt?
 						return serialize($this->privApi_enabled());
@@ -839,7 +848,125 @@ declare(strict_types=1);
 			return $JSONData;
 		}
 
+		// Ab Protect 7.4 (mit UniFi OS 6.1) laeuft die Alarmverwaltung ueber den globalen
+		// Alarm Manager; die lokalen /arm-profiles-Endpunkte antworten dann mit einem Fehler.
+		// Massgeblich ist laut API-Doku das NVR-Flag, nicht die Versionsnummer.
+		private function usesExternalAlarmManager(array $nvr): bool {
+			return !empty( $nvr['featureFlags']['useExternalAlarmManager'] );
+		}
+
+		// Profile des globalen Alarm Managers, reduziert auf die im Modul genutzten Felder
+		private function getExternalArmProfiles():array {
+			$JSONData = $this->getApiData( '/external/arm-profiles' );
+			$this->SendDebug("UnifiPGW", "getExternalArmProfiles: " . json_encode($JSONData), 0);
+			if ( !is_array( $JSONData ) ) {
+				return [];
+			}
+			$value = [];
+			foreach ( $JSONData as $profile ) {
+				if ( !is_array( $profile ) || !isset( $profile['id'] ) ) {
+					continue;
+				}
+				$value[] = [
+					'id'              => (string)$profile['id'],
+					'name'            => (string)( $profile['title'] ?? $profile['id'] ),
+					'state'           => (string)( $profile['state'] ?? '' ),
+					'stateSetAt'      => (string)( $profile['state_set_at'] ?? '' ),
+					'activationDelay' => (int)( $profile['activation_delay'] ?? 0 )
+				];
+			}
+			usort( $value, function ( $a, $b ) {
+				return strcmp( $a['name'], $b['name'] );
+			});
+			return $value;
+		}
+
+		/**
+		 * Liefert den Alarm-Zustand in einer einheitlichen Form fuer beide Betriebsarten
+		 * (lokaler Alarm Manager bis Protect 7.3 / globaler Alarm Manager ab 7.4):
+		 * external, profiles[id,name,state], status, activeProfileId, armedAt (Unix), breach.
+		 * status nutzt in beiden Faellen die Werte disabled/arming/armed/disarming/breach.
+		 */
+		public function getAlarmState():array {
+			$nvr = $this->getNvrs();
+			if ( empty( $nvr ) ) {
+				return [];
+			}
+			if ( !$this->usesExternalAlarmManager( $nvr ) ) {
+				$armMode   = ( isset( $nvr['armMode'] ) && is_array( $nvr['armMode'] ) ) ? $nvr['armMode'] : [];
+				$status    = strtolower( (string)( $armMode['status'] ?? '' ) );
+				$armedAtMs = (int)( $armMode['armedAt'] ?? 0 );
+				return [
+					'external'        => false,
+					'profiles'        => $this->getLocalArmProfiles(),
+					'status'          => $status,
+					'activeProfileId' => (string)( $armMode['armProfileId'] ?? '' ),
+					'armedAt'         => $armedAtMs > 0 ? intdiv( $armedAtMs, 1000 ) : 0,
+					'breach'          => (int)( $armMode['breachDetectedAt'] ?? 0 ) > 0 || $status === 'breach'
+				];
+			}
+			// Globaler Alarm Manager: der Zustand haengt am einzelnen Profil. Fuer die Anzeige
+			// zaehlt das "kritischste" nicht-unscharfe Profil (Ausloesung vor scharf vor Scharfschaltung).
+			$profiles = $this->getExternalArmProfiles();
+			$rank     = [ 'breached' => 4, 'breaching' => 4, 'armed' => 3, 'arming' => 2 ];
+			$active   = null;
+			foreach ( $profiles as $profile ) {
+				$r = $rank[ $profile['state'] ] ?? 0;
+				if ( $r > 0 && ( $active === null || $r > ( $rank[ $active['state'] ] ?? 0 ) ) ) {
+					$active = $profile;
+				}
+			}
+			$statusMap = [ 'breached' => 'breach', 'breaching' => 'breach', 'armed' => 'armed', 'arming' => 'arming' ];
+			$status    = $active === null ? 'disabled' : ( $statusMap[ $active['state'] ] ?? 'disabled' );
+			$armedAt   = ( $active !== null && $active['stateSetAt'] !== '' ) ? (int)strtotime( $active['stateSetAt'] ) : 0;
+			return [
+				'external'        => true,
+				'profiles'        => $profiles,
+				'status'          => $status,
+				'activeProfileId' => $active === null ? '' : $active['id'],
+				'armedAt'         => max( 0, $armedAt ),
+				'breach'          => $status === 'breach'
+			];
+		}
+
+		// Globaler Alarm Manager: ein Profil scharf schalten
+		public function armExternalProfile(string $profileID):array {
+			if ( empty( $profileID ) ) {
+				$this->SendDebug("UnifiPGW", "armExternalProfile: empty profile ID", 0);
+				return [];
+			}
+			$this->getApiDataPost( '/external/arm-profiles/' . rawurlencode( $profileID ) . '/actions/arm' );
+			return [];
+		}
+
+		// Globaler Alarm Manager: ein Profil unscharf schalten; ohne ID alle nicht-unscharfen Profile
+		public function disarmExternalProfile(string $profileID):array {
+			$ids = [];
+			if ( !empty( $profileID ) ) {
+				$ids[] = $profileID;
+			} else {
+				foreach ( $this->getExternalArmProfiles() as $profile ) {
+					if ( $profile['state'] !== 'disarmed' && $profile['state'] !== '' ) {
+						$ids[] = $profile['id'];
+					}
+				}
+			}
+			foreach ( $ids as $id ) {
+				$this->getApiDataPost( '/external/arm-profiles/' . rawurlencode( $id ) . '/actions/disarm' );
+			}
+			return [];
+		}
+
 		public function getArmProfiles():array {
+			// Im globalen Modus die Profile des globalen Alarm Managers liefern
+			if ( $this->usesExternalAlarmManager( $this->getNvrs() ) ) {
+				return $this->getExternalArmProfiles();
+			}
+			return $this->getLocalArmProfiles();
+		}
+
+		// Profile des lokalen Alarm Managers (bis Protect 7.3 bzw. ohne globalen Alarm Manager)
+		private function getLocalArmProfiles():array {
 			$JSONData = $this->getApiData( '/arm-profiles' );
 			$this->SendDebug("UnifiPGW", "getArmProfiles: " . json_encode($JSONData), 0);
 			if ( !is_array( $JSONData ) ) {

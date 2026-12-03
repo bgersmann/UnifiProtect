@@ -18,7 +18,12 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			$this->RegisterPropertyInteger( 'Timer', 0 );
 			$this->RegisterPropertyString( 'TileName', '' );
 			$this->RegisterAttributeString( 'Profiles', '[]' );
+			// Merker der zuletzt erkannten Betriebsart: lokaler Alarm Manager (bis Protect 7.3)
+			// oder globaler Alarm Manager (ab Protect 7.4 mit UniFi OS 6.1)
+			$this->RegisterAttributeBoolean( 'ExternalAlarmManager', false );
 			$this->RegisterTimer( 'Update Data', 0, "UNIFIPAP_getData(\$_IPS['TARGET']);" );
+			// Kurzes Nachfassen waehrend Uebergangszustaenden (wird scharf/unscharf geschaltet)
+			$this->RegisterTimer( 'Refresh State', 0, "UNIFIPAP_getData(\$_IPS['TARGET']);" );
 		}
 
 		public function Destroy():void
@@ -84,24 +89,35 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 						$profiles = [];
 					}
 					$this->SendDebug( 'UnifiPAlarmProfiles', 'Profiles: ' . json_encode( $profiles ), 0 );
-					$this->WriteAttributeString( 'Profiles', json_encode( $profiles ) );
-					// Auswahl-Variable an die aktuelle Profil-Liste anpassen
-					$this->MaintainVariable( 'CurrentProfile', $this->Translate( 'Alarm Profile' ), 3, $this->buildProfilePresentation( $profiles ), 100, true );
-					$this->MaintainAction( 'CurrentProfile', true );
-					// Konfigurations-Formular aktualisieren
-					$this->UpdateFormField( 'ProfileList', 'values', json_encode( $this->buildProfileListValues( $profiles ) ) );
-					// Kachel: Profil-Auswahl aktualisieren
-					$tileProfiles = array();
-					foreach ( $profiles as $profile ) {
-						if ( is_array( $profile ) && isset( $profile['id'] ) ) {
-							$tileProfiles[] = [ 'id' => (string)$profile['id'], 'name' => (string)( $profile['name'] ?? $profile['id'] ) ];
-						}
-					}
-					$this->TileUpdate( [ 'profiles' => $tileProfiles ] );
+					$this->applyProfiles( $profiles, true );
 					break;
 				default:
 					break;
 			}
+		}
+
+		// Uebernimmt die Profil-Liste in Cache, Auswahl-Variable, Formular und Kachel.
+		// Ohne $force nur, wenn sich IDs oder Namen geaendert haben (spart Arbeit beim Polling).
+		private function applyProfiles(array $profiles, bool $force = false): void
+		{
+			$reduced = array();
+			foreach ( $profiles as $profile ) {
+				if ( is_array( $profile ) && isset( $profile['id'] ) ) {
+					$reduced[] = [ 'id' => (string)$profile['id'], 'name' => (string)( $profile['name'] ?? $profile['id'] ) ];
+				}
+			}
+			$encoded = json_encode( $reduced );
+			if ( !$force && $encoded === $this->ReadAttributeString( 'Profiles' ) ) {
+				return;
+			}
+			$this->WriteAttributeString( 'Profiles', $encoded );
+			// Auswahl-Variable an die aktuelle Profil-Liste anpassen
+			$this->MaintainVariable( 'CurrentProfile', $this->Translate( 'Alarm Profile' ), 3, $this->buildProfilePresentation( $reduced ), 100, true );
+			$this->MaintainAction( 'CurrentProfile', true );
+			// Konfigurations-Formular aktualisieren
+			$this->UpdateFormField( 'ProfileList', 'values', json_encode( $this->buildProfileListValues( $reduced ) ) );
+			// Kachel: Profil-Auswahl aktualisieren
+			$this->TileUpdate( [ 'profiles' => $reduced ] );
 		}
 
 		public function getProfiles(): void
@@ -114,12 +130,12 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			if ( !$this->HasActiveParent() ) {
 				return;
 			}
-			$nvr = $this->fetchNvr();
-			if ( empty( $nvr ) ) {
-				$this->SendDebug( 'UnifiPAlarmProfiles', 'No NVR data received.', 0 );
+			$state = $this->fetchAlarmState();
+			if ( empty( $state ) ) {
+				$this->SendDebug( 'UnifiPAlarmProfiles', 'No alarm state received.', 0 );
 				return;
 			}
-			$this->updateNvrData( $nvr );
+			$this->updateAlarmState( $state );
 		}
 
 		public function RequestAction($Ident, $Value): void
@@ -128,41 +144,83 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				case 'CurrentProfile':
 					$profileID = (string)$Value;
 					$this->SendDebug( 'UnifiPAlarmProfiles', 'Set current arm profile: ' . $profileID, 0 );
-					if ( $profileID !== '' ) {
+					// Lokaler Alarm Manager: Profil am Controller setzen. Globaler Alarm Manager:
+					// die Auswahl ist nur die Vorgabe, welches Profil beim Scharfschalten genutzt wird.
+					if ( $profileID !== '' && !$this->ReadAttributeBoolean( 'ExternalAlarmManager' ) ) {
 						$this->Send( 'setCurrentArmProfile', $profileID );
 					}
 					$this->SetValue( $Ident, $profileID );
+					$this->TileUpdate( [ 'currentProfile' => $profileID ] );
 					break;
 				case 'Armed':
+					$state = $this->fetchAlarmState();
+					if ( empty( $state ) ) {
+						$this->SendDebug( 'UnifiPAlarmProfiles', 'No alarm state received, cannot switch.', 0 );
+						return;
+					}
+					$external = (bool)( $state['external'] ?? false );
+					$status   = (string)( $state['status'] ?? '' );
 					if ( $Value ) {
-						// Scharfschalten ist laut API nur moeglich, wenn der Status "disabled" ist
-						$nvr    = $this->fetchNvr();
-						$status = strtolower( (string)( $nvr['armMode']['status'] ?? '' ) );
+						// Scharfschalten nur aus dem unscharfen Zustand heraus
 						if ( $status !== 'disabled' ) {
 							$this->SendDebug( 'UnifiPAlarmProfiles', 'Cannot arm, current status: ' . $status, 0 );
 							$this->LogMessage( $this->Translate( 'Alarm can only be armed when the current status is "disabled".' ) . ' (' . $status . ')', KL_WARNING );
-							if ( !empty( $nvr ) ) {
-								$this->updateNvrData( $nvr ); // Schalter auf echten Zustand zuruecksetzen
-							}
+							$this->updateAlarmState( $state ); // Schalter auf echten Zustand zuruecksetzen
 							return;
 						}
-						// Gewaehltes Profil sicherstellen, dann scharf schalten
 						$profileID = (string)$this->GetValue( 'CurrentProfile' );
-						if ( $profileID !== '' ) {
-							$this->Send( 'setCurrentArmProfile', $profileID );
+						if ( $external ) {
+							// Nur ein Profil scharf schalten, das es am Controller wirklich gibt -
+							// eine veraltete Auswahl darf nicht zu einem anderen Profil fuehren
+							$profileID = $this->resolveArmableProfile( $profileID, $state['profiles'] ?? array() );
+							if ( $profileID === '' ) {
+								$this->LogMessage( $this->Translate( 'Please select an alarm profile before arming.' ), KL_WARNING );
+								$this->updateAlarmState( $state );
+								return;
+							}
+							$this->SetValue( 'CurrentProfile', $profileID );
+							$this->SendDebug( 'UnifiPAlarmProfiles', 'Arm external profile: ' . $profileID, 0 );
+							$this->Send( 'armExternalProfile', $profileID );
+						} else {
+							// Gewaehltes Profil sicherstellen, dann scharf schalten
+							if ( $profileID !== '' ) {
+								$this->Send( 'setCurrentArmProfile', $profileID );
+							}
+							$this->SendDebug( 'UnifiPAlarmProfiles', 'Enable arm alarm', 0 );
+							$this->Send( 'enableArmAlarm', '' );
 						}
-						$this->SendDebug( 'UnifiPAlarmProfiles', 'Enable arm alarm', 0 );
-						$this->Send( 'enableArmAlarm', '' );
 					} else {
-						$this->SendDebug( 'UnifiPAlarmProfiles', 'Disable arm alarm', 0 );
-						$this->Send( 'disableArmAlarm', '' );
+						if ( $external ) {
+							// Alle nicht-unscharfen Profile unscharf schalten
+							$this->SendDebug( 'UnifiPAlarmProfiles', 'Disarm external profiles', 0 );
+							$this->Send( 'disarmExternalProfile', '' );
+						} else {
+							$this->SendDebug( 'UnifiPAlarmProfiles', 'Disable arm alarm', 0 );
+							$this->Send( 'disableArmAlarm', '' );
+						}
 					}
-					// Echten Zustand aus /nvrs nachladen
+					// Echten Zustand nachladen
 					$this->getData();
 					break;
 				default:
 					throw new Exception( 'Invalid Ident' );
 			}
+		}
+
+		// Liefert die ID des scharfzuschaltenden Profils: die Auswahl, wenn sie am Controller
+		// existiert; sonst das einzige vorhandene Profil; sonst leer (keine Vermutung).
+		private function resolveArmableProfile(string $selectedID, array $profiles): string
+		{
+			$ids = array();
+			foreach ( $profiles as $profile ) {
+				if ( is_array( $profile ) && isset( $profile['id'] ) ) {
+					$ids[] = (string)$profile['id'];
+				}
+			}
+			if ( $selectedID !== '' && in_array( $selectedID, $ids, true ) ) {
+				return $selectedID;
+			}
+			return count( $ids ) === 1 ? $ids[0] : '';
 		}
 
 		public function GetConfigurationForm():string
@@ -178,7 +236,8 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 
 			$arrayElements = array();
 			$arrayElements[] = array( 'type' => 'Label', 'bold' => true, 'label' => $this->Translate( 'UniFi Protect Alarm Profiles' ) );
-			$arrayElements[] = array( 'type' => 'Label', 'label' => $this->Translate( 'Arm profiles are only available when using the local alarm manager.' ) );
+			$arrayElements[] = array( 'type' => 'Label', 'label' => $this->Translate( 'Supports the local alarm manager and the global alarm manager (Protect 7.4 and newer). The mode is detected automatically.' ) );
+			$arrayElements[] = array( 'type' => 'Label', 'label' => $this->Translate( 'Detected mode: ' ) . $this->Translate( $this->ReadAttributeBoolean( 'ExternalAlarmManager' ) ? 'Global alarm manager' : 'Local alarm manager' ) );
 			$arrayElements[] = array( 'type' => 'NumberSpinner', 'name' => 'Timer', 'caption' => $this->Translate( 'Update interval (s) -> 0=Off' ) );
 			$arrayElements[] = array( 'type' => 'ValidationTextBox', 'name' => 'TileName', 'caption' => $this->Translate( 'Tile display name (optional)' ) );
 
@@ -209,13 +268,14 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			return JSON_encode( array( 'status' => $arrayStatus, 'elements' => $arrayElements, 'actions' => $arrayActions ) );
 		}
 
-		private function fetchNvr(): array
+		// Holt den Alarm-Zustand vom Gateway - einheitlich fuer lokalen und globalen Alarm Manager
+		private function fetchAlarmState(): array
 		{
 			if ( !$this->HasActiveParent() ) {
 				return array();
 			}
 			$data = $this->SendDataToParent( json_encode( [ 'DataID' => self::PARENT_DATAID,
-				'Api'        => 'getNvrs',
+				'Api'        => 'getAlarmState',
 				'InstanceID' => $this->InstanceID,
 				'Param1'     => '',
 				'ID'         => ''
@@ -223,33 +283,39 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			if ( $data === false ) {
 				return array();
 			}
-			$nvr = unserialize( $data );
-			return is_array( $nvr ) ? $nvr : array();
+			$state = unserialize( $data );
+			return is_array( $state ) ? $state : array();
 		}
 
-		private function updateNvrData(array $nvr): void
+		private function updateAlarmState(array $state): void
 		{
-			$armMode = ( isset( $nvr['armMode'] ) && is_array( $nvr['armMode'] ) ) ? $nvr['armMode'] : array();
-			$status  = (string)( $armMode['status'] ?? '' );
+			$external = (bool)( $state['external'] ?? false );
+			if ( $external !== $this->ReadAttributeBoolean( 'ExternalAlarmManager' ) ) {
+				$this->WriteAttributeBoolean( 'ExternalAlarmManager', $external );
+			}
+			if ( isset( $state['profiles'] ) && is_array( $state['profiles'] ) ) {
+				$this->applyProfiles( $state['profiles'] );
+			}
+
+			$status    = (string)( $state['status'] ?? '' );
+			$profileID = (string)( $state['activeProfileId'] ?? '' );
+			$armedAt   = (int)( $state['armedAt'] ?? 0 );
+			$breach    = (bool)( $state['breach'] ?? false );
+			$armed     = $status !== '' && $status !== 'disabled';
 
 			$this->SetValue( 'ArmStatus', $status );
-
-			$profileID = (string)( $armMode['armProfileId'] ?? '' );
 			$this->SetValue( 'ActiveProfile', $this->resolveProfileName( $profileID ) );
-
-			$armedAtMs = (int)( $armMode['armedAt'] ?? 0 );
-			$this->SetValue( 'ArmedAt', $armedAtMs > 0 ? intdiv( $armedAtMs, 1000 ) : 0 );
-
-			$breachAt = (int)( $armMode['breachDetectedAt'] ?? 0 );
-			$this->SetValue( 'Breach', $breachAt > 0 || strtolower( $status ) === 'breach' );
-
+			$this->SetValue( 'ArmedAt', $armedAt );
+			$this->SetValue( 'Breach', $breach );
 			// Schalter "Alarm armed" auf echten Zustand spiegeln (alles ausser "disabled" gilt als scharf)
-			$this->SetValue( 'Armed', $status !== '' && strtolower( $status ) !== 'disabled' );
+			$this->SetValue( 'Armed', $armed );
 
-			// Aktuell auf dem Controller gewaehltes Profil in der Auswahl anzeigen
+			// Aktives Profil in der Auswahl anzeigen. Im globalen Modus gibt es unscharf kein
+			// aktives Profil - dann bleibt die Auswahl des Nutzers stehen.
 			if ( $profileID !== '' ) {
 				$this->SetValue( 'CurrentProfile', $profileID );
 			}
+			$selectedID = (string)$this->GetValue( 'CurrentProfile' );
 
 			$summary = $status;
 			if ( $profileID !== '' ) {
@@ -263,12 +329,16 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			$this->TileUpdate( [
 				'name'           => $this->TileDisplayName(),
 				'status'         => $status,
-				'profile'        => $this->resolveProfileName( $profileID ),
-				'currentProfile' => $profileID,
-				'armedAt'        => $armedAtMs > 0 ? intdiv( $armedAtMs, 1000 ) : 0,
-				'breach'         => $breachAt > 0 || strtolower( $status ) === 'breach',
-				'armed'          => $status !== '' && strtolower( $status ) !== 'disabled'
+				'profile'        => $this->resolveProfileName( $profileID !== '' ? $profileID : $selectedID ),
+				'currentProfile' => $selectedID,
+				'armedAt'        => $armedAt,
+				'breach'         => $breach,
+				'armed'          => $armed
 			] );
+
+			// Waehrend des Scharf-/Unscharfschaltens kurz nachfassen, damit der Endzustand
+			// auch ohne eingestelltes Abfrageintervall ankommt
+			$this->SetTimerInterval( 'Refresh State', in_array( $status, [ 'arming', 'disarming' ], true ) ? 5000 : 0 );
 		}
 
 		private function TileKind(): string

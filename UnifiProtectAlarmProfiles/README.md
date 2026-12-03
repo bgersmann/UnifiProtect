@@ -3,7 +3,10 @@
 Diese Instanz liest die in UniFi Protect angelegten Alarmprofile (Arm Profiles) aus, zeigt den
 aktuellen Arm-Zustand (ArmMode) des NVR an und erlaubt es, den Alarm scharf bzw. unscharf zu schalten.
 
-> Hinweis: Alarmprofile sind nur verfügbar, wenn der lokale Alarm-Manager von UniFi Protect verwendet wird.
+> Hinweis: Unterstützt werden der lokale Alarm-Manager (bis Protect 7.3) und der globale Alarm-Manager
+> (ab Protect 7.4 mit UniFi OS 6.1, in der Oberfläche "Automations" / "Alarm Security"). Die Betriebsart
+> wird automatisch am NVR-Flag `featureFlags.useExternalAlarmManager` erkannt und im
+> Konfigurationsformular angezeigt.
 
 ## Voraussetzungen
 
@@ -14,13 +17,17 @@ aktuellen Arm-Zustand (ArmMode) des NVR an und erlaubt es, den Alarm scharf bzw.
 Die Instanz wird als Gerät unter dem UnifiProtectGateway angelegt und greift über das Gateway auf die
 offizielle UniFi Protect Integration API (`/proxy/protect/integration/v1`) zu:
 
-| Aktion | API |
-| --- | --- |
-| Profile auslesen | `GET /arm-profiles` |
-| Arm-Status auslesen | `GET /nvrs` (Feld `armMode`) |
-| Aktuelles Profil setzen | `PATCH /arm-profiles/settings` |
-| Alarm scharf schalten | `POST /arm-profiles/enable` |
-| Alarm unscharf schalten | `POST /arm-profiles/disable` |
+| Aktion | Lokaler Alarm-Manager | Globaler Alarm-Manager (ab 7.4) |
+| --- | --- | --- |
+| Profile auslesen | `GET /arm-profiles` | `GET /external/arm-profiles` |
+| Arm-Status auslesen | `GET /nvrs` (Feld `armMode`) | Feld `state` je Profil |
+| Profil wählen | `PATCH /arm-profiles/settings` | nur in IP-Symcon (Vorgabe für das Scharfschalten) |
+| Alarm scharf schalten | `POST /arm-profiles/enable` | `POST /external/arm-profiles/{id}/actions/arm` |
+| Alarm unscharf schalten | `POST /arm-profiles/disable` | `POST /external/arm-profiles/{id}/actions/disarm` |
+
+Im globalen Modus hängt der Zustand am einzelnen Profil. Das Modul bildet ihn auf die bekannten
+Statuswerte ab (`disarmed` → `disabled`, `arming`, `armed`, `breaching`/`breached` → `breach`); angezeigt
+wird das Profil mit dem kritischsten Zustand. Unscharfschalten betrifft alle nicht-unscharfen Profile.
 
 ## Statusvariablen
 
