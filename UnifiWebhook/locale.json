@@ -14,7 +14,15 @@
             "webhooks": "Webhooks",
             "No webhooks configured": "Keine Webhooks konfiguriert",
             "Instance inactive": "Instanz inaktiv",
-            "No data yet": "Noch keine Daten"
+            "No data yet": "Noch keine Daten",
+            "Automations with webhook trigger": "Automations mit Webhook-Auslöser",
+            "Read automatically from the controller via the unofficial API. Activate the automations that should be available in IP-Symcon.": "Werden über die inoffizielle API automatisch vom Controller gelesen. Aktiviere die Automations, die in IP-Symcon verfügbar sein sollen.",
+            "Unofficial API is not enabled or not configured in the gateway.": "Die inoffizielle API ist im Gateway nicht aktiviert oder nicht konfiguriert.",
+            "Active in Protect": "Aktiv in Protect",
+            "Active in IP-Symcon": "Aktiv in IP-Symcon",
+            "Read automations": "Automations einlesen",
+            "Yes": "Ja",
+            "No": "Nein"
         },
         "en": {
             "UniFi Protect Webhooks": "UniFi Protect Webhooks",

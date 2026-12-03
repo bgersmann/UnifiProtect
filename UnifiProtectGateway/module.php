@@ -358,6 +358,9 @@ declare(strict_types=1);
 					case "privApi_isEnabled":
 						// Fuer die Geraete-Konfiguration: ist die inoffizielle API im Gateway hinterlegt?
 						return serialize($this->privApi_enabled());
+					case "privApi_getWebhookAutomations":
+						$array = $this->privApi_getWebhookAutomations();
+						return serialize($array);
 					case "privApi_getCamera":
 						$array = $this->privApi_getCamera($data->ID);
 						return serialize($array);
@@ -1567,7 +1570,7 @@ declare(strict_types=1);
         return $jtoken;
     }
 
-    private function privApi_http(string $endpoint, string $method, array $postfields)
+    private function privApi_http(string $endpoint, string $method, array $postfields, bool $logBody = true)
     {
         $host = $this->ReadPropertyString('ServerAddress');
 
@@ -1650,7 +1653,8 @@ declare(strict_types=1);
 
                 $header_size = $curl_info['header_size'];
                 $body = substr($response, $header_size);
-                $this->SendDebug("UnifiPGW", "privApi_http: body=" . $body, 0);
+                // Antworten mit moeglichen Zugangsdaten (z.B. Automations) nicht im Klartext loggen
+                $this->SendDebug("UnifiPGW", "privApi_http: body=" . ($logBody ? $body : '[' . strlen($body) . ' Bytes, nicht geloggt]'), 0);
 
                 if ($httpcode == 401) {
                     $this->SendDebug("UnifiPGW", "privApi_http: Request abgelehnt, neuer Versuch mit frischem Token", 0);
@@ -1723,6 +1727,45 @@ declare(strict_types=1);
         $cam['privacyEnabled'] = $privacyEnabled;
 
         return $cam;
+    }
+
+    /**
+     * Automations ("Alarm Manager") mit Webhook-Trigger ueber die inoffizielle API lesen - die
+     * offizielle API kann Webhooks nur senden, aber nicht auflisten. Zurueckgegeben werden nur
+     * Name, Webhook-ID und Aktiv-Status: die Aktionen einer Automation koennen URLs und
+     * Zugangsdaten enthalten und verlassen das Gateway nicht (auch nicht ins Debug).
+     */
+    private function privApi_getWebhookAutomations()
+    {
+        $body = $this->privApi_http('/automations', 'GET', [], false);
+        if ($body == false) {
+            return false;
+        }
+        $list = json_decode($body, true);
+        if (!is_array($list)) {
+            return false;
+        }
+        $result = [];
+        foreach ($list as $automation) {
+            if (!is_array($automation) || !empty($automation['deleted'])) {
+                continue;
+            }
+            foreach (($automation['conditions'] ?? []) as $entry) {
+                $condition = is_array($entry) ? ($entry['condition'] ?? null) : null;
+                if (is_array($condition) && ($condition['source'] ?? '') === 'webhook' && !empty($condition['value'])) {
+                    $result[] = [
+                        'name'      => (string) ($automation['name'] ?? $condition['value']),
+                        'webhookId' => (string) $condition['value'],
+                        'enabled'   => (bool) ($automation['enable'] ?? false),
+                    ];
+                }
+            }
+        }
+        usort($result, function ($a, $b) {
+            return strcasecmp($a['name'], $b['name']);
+        });
+        $this->SendDebug("UnifiPGW", "privApi_getWebhookAutomations: " . count($result) . " Automation(s) mit Webhook-Trigger", 0);
+        return $result;
     }
 
     // Sensor ueber die inoffizielle API lesen: liefert u.a. das airQuality-Objekt des

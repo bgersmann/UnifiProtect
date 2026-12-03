@@ -19,6 +19,10 @@ Das Gateway kann zusätzlich zur offiziellen Integration API die inoffizielle Pr
 
 Mit Protect 7.4 und UniFi OS 6.1 stellt Ubiquiti alle Anlagen auf den globalen Alarm-Manager um ("Automations" / "Alarm Security"); die bisherigen lokalen Endpunkte antworten dann nur noch mit einem Fehler und das Modul zeigte keine Profile mehr. **UnifiProtectAlarmProfiles** unterstützt jetzt beide Betriebsarten und erkennt sie automatisch am NVR-Flag `useExternalAlarmManager`: Im globalen Modus werden die Profile über `/external/arm-profiles` gelesen und einzeln scharf/unscharf geschaltet. Da dort mehrere Profile gleichzeitig scharf sein können, gibt es im globalen Modus zusätzlich je Profil einen eigenen Schalter und Status; die Kachel zeigt eine Zeile je Profil. Die bisherigen Variablen bleiben als Gesamtsicht erhalten. Während des Scharf-/Unscharfschaltens wird der Zustand automatisch im 5-Sekunden-Takt nachgeführt.
 
+### Webhook-Automations automatisch einlesen
+
+**UnifiWebhook** liest die Automations mit Webhook-Auslöser jetzt selbst vom Controller (über die inoffizielle API, da die offizielle Webhooks nur senden kann) und zeigt sie im Konfigurationsformular mit Name, Webhook-ID und Aktiv-Status in Protect an. Je Automation legt eine Checkbox "Aktiv in IP-Symcon" fest, ob eine Auslöse-Variable angelegt wird; aktivierte Automations erscheinen auch als Button in der Kachel. Die manuelle Webhook-Liste bleibt unverändert nutzbar.
+
 ### Weitere Änderungen
 
 - **UP-AirQuality über die inoffizielle API:** Die Integration API liefert die Luftqualitätswerte des Vape/Air-Quality-Sensors weiterhin nicht — das Modul liest sie jetzt über die inoffizielle API aus (gleiche Abruf-Strategie wie bei den Kameras). Die Werte liegen im Block "Inoffizielle API" und sind einzeln aktivierbar. Neu dabei: der Messwert **NOX** (Stickoxide), den die inoffizielle API zusätzlich bereitstellt.

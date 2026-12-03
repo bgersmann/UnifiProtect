@@ -37,6 +37,7 @@ __Konfigurationsseite__:
 Name     | Beschreibung
 -------- | ------------------
 Webhooks | Liste der Webhooks: je Eintrag ein Name (frei wählbar) und die Webhook-ID aus UniFi Protect. Achtung: Bei Änderung von Name oder ID werden die Variablen neu angelegt (neue Variablen-IDs)!
+Automations mit Webhook-Auslöser | Wird automatisch vom Controller gelesen: alle Automations, die einen Webhook als Auslöser haben, mit Name, Webhook-ID und ihrem Aktiv-Status in Protect. Über "Aktiv in IP-Symcon" wird je Automation festgelegt, ob eine Auslöse-Variable angelegt wird. Erfordert die im Gateway aktivierte inoffizielle API (die offizielle API kann Webhooks nur senden, nicht auflisten); "Automations einlesen" aktualisiert die Liste
 Anzeigename der Kachel (optional) | Überschreibt nur den Titel der HTML-Kachel; die Instanz wird nicht umbenannt
 
 ### 5. Statusvariablen und Profile

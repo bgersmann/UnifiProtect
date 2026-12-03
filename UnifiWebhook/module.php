@@ -9,6 +9,9 @@ class UnifiWebhook extends IPSModuleStrict
 {
     use UnifiProtectTile;
 
+    // Ident-Praefix der Variablen fuer automatisch eingelesene Automations
+    private const AUTOMATION_PREFIX = 'AW_';
+
     /**
      * In contrast to Construct, this function is called only once when creating the instance and starting IP-Symcon.
      * Therefore, status variables and module properties which the module requires permanently should be created here.
@@ -19,6 +22,8 @@ class UnifiWebhook extends IPSModuleStrict
         parent::Create();
         $this->SetVisualizationType(defined('INSTANCE_VISUALIZATION_TYPE_HTML') ? constant('INSTANCE_VISUALIZATION_TYPE_HTML') : 1);
         $this->RegisterPropertyString( 'webhooks', '[]' );
+        // Vom Controller eingelesene Automations mit Webhook-Trigger; je Zeile in Symcon aktivierbar
+        $this->RegisterPropertyString( 'automationWebhooks', '[]' );
         $this->RegisterPropertyString( 'TileName', '' );
         $this->RegisterAttributeString('webhooksOld', '[]');
         
@@ -44,9 +49,99 @@ class UnifiWebhook extends IPSModuleStrict
         // Get Form
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true);
 
-        // Debug output
-        //$this->SendDebug(__FUNCTION__, $form, 0);
+        // Automations mit Webhook-Trigger: werden ueber die inoffizielle API vom Controller
+        // gelesen (die offizielle API kann Webhooks nur senden) und sind einzeln aktivierbar
+        $available = (bool)$this->queryGateway('privApi_isEnabled');
+        $form['elements'][] = [ 'type' => 'Label', 'bold' => true, 'caption' => 'Automations with webhook trigger' ];
+        $form['elements'][] = [ 'type' => 'Label', 'caption' => 'Read automatically from the controller via the unofficial API. Activate the automations that should be available in IP-Symcon.' ];
+        if (!$available) {
+            $form['elements'][] = [ 'type' => 'Label', 'caption' => 'Unofficial API is not enabled or not configured in the gateway.' ];
+        }
+        $form['elements'][] = [
+            'type'                        => 'List',
+            'name'                        => 'automationWebhooks',
+            'rowCount'                    => 6,
+            'add'                         => false,
+            'delete'                      => false,
+            'loadValuesFromConfiguration' => false,
+            'columns'                     => [
+                [ 'caption' => 'Name', 'name' => 'Name', 'width' => 'auto', 'save' => true ],
+                [ 'caption' => 'Webhook ID', 'name' => 'WebhookID', 'width' => '320px', 'save' => true ],
+                [ 'caption' => 'Active in Protect', 'name' => 'ControllerEnabled', 'width' => '140px', 'save' => true ],
+                [ 'caption' => 'Active in IP-Symcon', 'name' => 'Enabled', 'width' => '160px', 'save' => true, 'edit' => [ 'type' => 'CheckBox' ] ]
+            ],
+            'values'                      => $this->buildAutomationValues($available)
+        ];
+        $form['actions'][] = [ 'type' => 'Button', 'caption' => 'Read automations', 'onClick' => 'IPS_RequestAction($id, "ReloadAutomations", "");' ];
+
         return json_encode($form);
+    }
+
+    // Fragt das Gateway ueber den Datenfluss ab und liefert die deserialisierte Antwort
+    private function queryGateway(string $api)
+    {
+        if (!$this->HasActiveParent()) {
+            return false;
+        }
+        $data = @$this->SendDataToParent(json_encode([
+            'DataID'     => '{BBE44630-5AEE-27A0-7D2E-E1D2D776B83B}',
+            'Api'        => $api,
+            'InstanceID' => $this->InstanceID,
+            'Param1'     => '',
+            'ID'         => ''
+        ]));
+        if ($data === false || $data === null) {
+            return false;
+        }
+        return @unserialize($data);
+    }
+
+    // Gespeicherte Zeilen der Automations-Liste
+    private function getAutomationRows(): array
+    {
+        $rows = json_decode($this->ReadPropertyString('automationWebhooks'), true);
+        return is_array($rows) ? $rows : [];
+    }
+
+    // Variablen-Ident einer Automation (nur Buchstaben/Ziffern der Webhook-ID)
+    private function automationIdent(string $webhookID): string
+    {
+        $slug = (string)preg_replace('/[^a-zA-Z0-9]/', '', $webhookID);
+        return $slug === '' ? '' : self::AUTOMATION_PREFIX . $slug;
+    }
+
+    /**
+     * Zeilen fuer die Automations-Liste: die vom Controller gemeldeten Automations mit
+     * Webhook-Trigger, ergaenzt um die gespeicherte Auswahl "Aktiv in IP-Symcon".
+     * Ist der Controller nicht erreichbar, bleiben die gespeicherten Zeilen erhalten.
+     */
+    private function buildAutomationValues(bool $available): array
+    {
+        $stored = [];
+        foreach ($this->getAutomationRows() as $row) {
+            if (is_array($row) && isset($row['WebhookID'])) {
+                $stored[(string)$row['WebhookID']] = $row;
+            }
+        }
+        $automations = $available ? $this->queryGateway('privApi_getWebhookAutomations') : false;
+        if (!is_array($automations)) {
+            return array_values($stored);
+        }
+        $values = [];
+        foreach ($automations as $automation) {
+            if (!is_array($automation) || empty($automation['webhookId'])) {
+                continue;
+            }
+            $webhookID = (string)$automation['webhookId'];
+            $values[] = [
+                'Name'              => (string)($automation['name'] ?? $webhookID),
+                'WebhookID'         => $webhookID,
+                // reine Anzeige (Text), nicht bearbeitbar
+                'ControllerEnabled' => $this->Translate(!empty($automation['enabled']) ? 'Yes' : 'No'),
+                'Enabled'           => (bool)($stored[$webhookID]['Enabled'] ?? false)
+            ];
+        }
+        return $values;
     }
 
     /**
@@ -99,6 +194,37 @@ class UnifiWebhook extends IPSModuleStrict
         $this->WriteAttributeString('webhooksOld', $this->ReadPropertyString('webhooks'));
         $this->SendDebug(__FUNCTION__, $this->ReadPropertyString('webhooks'), 0);
 
+        // Automatisch eingelesene Automations: Variable nur fuer in Symcon aktivierte Zeilen
+        $validAutomationIdents = [];
+        foreach ($this->getAutomationRows() as $row) {
+            if (!is_array($row) || empty($row['Enabled']) || empty($row['WebhookID'])) {
+                continue;
+            }
+            $ident = $this->automationIdent((string)$row['WebhookID']);
+            if ($ident === '') {
+                continue;
+            }
+            $validAutomationIdents[$ident] = true;
+            // Nur anlegen, wenn die Variable fehlt - der Name gehoert danach dem Nutzer
+            if (@$this->GetIDForIdent($ident) === false) {
+                $this->MaintainVariable($ident, (string)($row['Name'] ?? $row['WebhookID']), 1, [ 'PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION,'LAYOUT'=> 2, 'OPTIONS'=> $optionsExecute, 'ICON'=> 'bell-ring'], $vpos, 1);
+            }
+            $vpos++;
+            $this->MaintainAction($ident, true);
+            $this->SetValue($ident, 1);
+        }
+        // Variablen deaktivierter oder am Controller geloeschter Automations entfernen
+        foreach (IPS_GetChildrenIDs($this->InstanceID) as $childID) {
+            $object = IPS_GetObject($childID);
+            if (($object['ObjectType'] ?? 0) !== 2) {
+                continue;
+            }
+            $ident = (string)($object['ObjectIdent'] ?? '');
+            if (strpos($ident, self::AUTOMATION_PREFIX) === 0 && !isset($validAutomationIdents[$ident])) {
+                $this->UnregisterVariable($ident);
+            }
+        }
+
         // Kachel (HTML-SDK) mit der aktuellen Webhook-Liste aktualisieren
         $this->TileUpdate($this->TileFromConfig());
 
@@ -131,6 +257,16 @@ class UnifiWebhook extends IPSModuleStrict
                 ];
             }
         }
+        // In Symcon aktivierte Automations ebenfalls als Button anbieten
+        foreach ($this->getAutomationRows() as $row) {
+            if (!is_array($row) || empty($row['Enabled']) || empty($row['WebhookID'])) {
+                continue;
+            }
+            $ident = $this->automationIdent((string)$row['WebhookID']);
+            if ($ident !== '') {
+                $hooks[] = [ 'ident' => $ident, 'name' => (string)($row['Name'] ?? $row['WebhookID']) ];
+            }
+        }
         return [
             'name'  => $this->TileDisplayName(),
             'hooks' => $hooks
@@ -157,6 +293,26 @@ class UnifiWebhook extends IPSModuleStrict
 
     public function RequestAction($ident, $value):void
     {
+        // Formular-Button: Automations neu vom Controller einlesen
+        if ($ident === 'ReloadAutomations') {
+            $available = (bool)$this->queryGateway('privApi_isEnabled');
+            $this->UpdateFormField('automationWebhooks', 'values', json_encode($this->buildAutomationValues($available)));
+            return;
+        }
+        // Automatisch eingelesene Automation ausloesen
+        if (strpos((string)$ident, self::AUTOMATION_PREFIX) === 0) {
+            foreach ($this->getAutomationRows() as $row) {
+                if (is_array($row) && !empty($row['Enabled']) && $this->automationIdent((string)($row['WebhookID'] ?? '')) === $ident) {
+                    if ($value == 1) {
+                        $this->SendDebug(__FUNCTION__, 'Automation ' . ($row['Name'] ?? '') . ' wird ausgeführt.', 0);
+                        $this->Send('setAlarmManager', (string)$row['WebhookID']);
+                    }
+                    $this->SetValue($ident, 1);
+                    return;
+                }
+            }
+            return;
+        }
         $webhooksArr= json_decode($this->ReadPropertyString('webhooks'), true);
         foreach ($webhooksArr as $webhook) {
             $name = $webhook['Name'].str_replace("-","_",$webhook['WebhookID']);
