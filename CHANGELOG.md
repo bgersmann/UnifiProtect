@@ -17,7 +17,7 @@ Das Gateway kann zusätzlich zur offiziellen Integration API die inoffizielle Pr
 
 ### Alarmprofile mit Protect 7.4 (globaler Alarm-Manager)
 
-Mit Protect 7.4 und UniFi OS 6.1 stellt Ubiquiti alle Anlagen auf den globalen Alarm-Manager um ("Automations" / "Alarm Security"); die bisherigen lokalen Endpunkte antworten dann nur noch mit einem Fehler und das Modul zeigte keine Profile mehr. **UnifiProtectAlarmProfiles** unterstützt jetzt beide Betriebsarten und erkennt sie automatisch am NVR-Flag `useExternalAlarmManager`: Im globalen Modus werden die Profile über `/external/arm-profiles` gelesen und einzeln scharf/unscharf geschaltet. Variablen, Statuswerte und Kachel bleiben unverändert; während des Scharf-/Unscharfschaltens wird der Zustand automatisch im 5-Sekunden-Takt nachgeführt.
+Mit Protect 7.4 und UniFi OS 6.1 stellt Ubiquiti alle Anlagen auf den globalen Alarm-Manager um ("Automations" / "Alarm Security"); die bisherigen lokalen Endpunkte antworten dann nur noch mit einem Fehler und das Modul zeigte keine Profile mehr. **UnifiProtectAlarmProfiles** unterstützt jetzt beide Betriebsarten und erkennt sie automatisch am NVR-Flag `useExternalAlarmManager`: Im globalen Modus werden die Profile über `/external/arm-profiles` gelesen und einzeln scharf/unscharf geschaltet. Da dort mehrere Profile gleichzeitig scharf sein können, gibt es im globalen Modus zusätzlich je Profil einen eigenen Schalter und Status; die Kachel zeigt eine Zeile je Profil. Die bisherigen Variablen bleiben als Gesamtsicht erhalten. Während des Scharf-/Unscharfschaltens wird der Zustand automatisch im 5-Sekunden-Takt nachgeführt.
 
 ### Weitere Änderungen
 

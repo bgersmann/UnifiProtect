@@ -9,6 +9,9 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 		use UnifiProtectTile;
 
 		private const PARENT_DATAID = '{BBE44630-5AEE-27A0-7D2E-E1D2D776B83B}';
+		// Idents der Variablen je Profil im globalen Alarm Manager (Schalter / Status)
+		private const PROFILE_ARMED_PREFIX  = 'PA_';
+		private const PROFILE_STATUS_PREFIX = 'PS_';
 
 		public function Create():void
 		{
@@ -203,8 +206,96 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 					$this->getData();
 					break;
 				default:
+					// Schalter eines einzelnen Profils (globaler Alarm Manager)
+					if ( strpos( (string)$Ident, self::PROFILE_ARMED_PREFIX ) === 0 ) {
+						$this->switchProfile( (string)$Ident, (bool)$Value );
+						break;
+					}
 					throw new Exception( 'Invalid Ident' );
 			}
+		}
+
+		// Schaltet genau ein Profil des globalen Alarm Managers scharf bzw. unscharf
+		private function switchProfile(string $ident, bool $arm): void
+		{
+			$profileID = '';
+			foreach ( $this->getCachedProfiles() as $profile ) {
+				if ( is_array( $profile ) && self::PROFILE_ARMED_PREFIX . $this->profileSlug( (string)( $profile['id'] ?? '' ) ) === $ident ) {
+					$profileID = (string)$profile['id'];
+					break;
+				}
+			}
+			if ( $profileID === '' ) {
+				$this->SendDebug( 'UnifiPAlarmProfiles', 'Unknown profile variable: ' . $ident, 0 );
+				return;
+			}
+			$this->SendDebug( 'UnifiPAlarmProfiles', ( $arm ? 'Arm' : 'Disarm' ) . ' external profile: ' . $profileID, 0 );
+			$this->Send( $arm ? 'armExternalProfile' : 'disarmExternalProfile', $profileID );
+			// Echten Zustand nachladen
+			$this->getData();
+		}
+
+		// Ident-tauglicher Teil einer Profil-ID (nur Buchstaben und Ziffern)
+		private function profileSlug(string $profileID): string
+		{
+			return (string)preg_replace( '/[^a-zA-Z0-9]/', '', $profileID );
+		}
+
+		/**
+		 * Globaler Alarm Manager: dort haengt der Zustand am einzelnen Profil und mehrere Profile
+		 * koennen gleichzeitig scharf sein. Je Profil werden ein Schalter und ein Status gepflegt;
+		 * verwaiste Profil-Variablen (Profil geloescht oder lokaler Modus) werden entfernt.
+		 * Liefert die Profil-Zustaende fuer die Kachel.
+		 */
+		private function syncProfileVariables(array $profiles, bool $external): array
+		{
+			$expected = array();
+			$tile     = array();
+			$pos      = 200;
+			if ( $external ) {
+				foreach ( $profiles as $profile ) {
+					if ( !is_array( $profile ) || !isset( $profile['id'] ) ) {
+						continue;
+					}
+					$slug = $this->profileSlug( (string)$profile['id'] );
+					if ( $slug === '' ) {
+						continue;
+					}
+					$name        = (string)( $profile['name'] ?? $profile['id'] );
+					$armedIdent  = self::PROFILE_ARMED_PREFIX . $slug;
+					$statusIdent = self::PROFILE_STATUS_PREFIX . $slug;
+					$expected[ $armedIdent ]  = true;
+					$expected[ $statusIdent ] = true;
+					// Nur anlegen, wenn die Variable fehlt - Name und Position gehoeren danach dem Nutzer
+					if ( @$this->GetIDForIdent( $armedIdent ) === false ) {
+						$this->MaintainVariable( $armedIdent, $name . ' - ' . $this->Translate( 'Alarm armed' ), 0, $this->buildArmedPresentation(), $pos, true );
+						$this->MaintainAction( $armedIdent, true );
+					}
+					if ( @$this->GetIDForIdent( $statusIdent ) === false ) {
+						$this->MaintainVariable( $statusIdent, $name . ' - ' . $this->Translate( 'Arm Status' ), 3, $this->buildArmStatusPresentation(), $pos + 1, true );
+					}
+					$pos += 2;
+
+					$stateMap = [ 'breached' => 'breach', 'breaching' => 'breach', 'armed' => 'armed', 'arming' => 'arming' ];
+					$status   = $stateMap[ (string)( $profile['state'] ?? '' ) ] ?? 'disabled';
+					$armed    = $status !== 'disabled';
+					$this->SetValue( $armedIdent, $armed );
+					$this->SetValue( $statusIdent, $status );
+					$tile[] = [ 'id' => (string)$profile['id'], 'ident' => $armedIdent, 'name' => $name, 'status' => $status, 'armed' => $armed ];
+				}
+			}
+			foreach ( IPS_GetChildrenIDs( $this->InstanceID ) as $childID ) {
+				$object = IPS_GetObject( $childID );
+				if ( ( $object['ObjectType'] ?? 0 ) !== 2 ) {
+					continue;
+				}
+				$ident = (string)( $object['ObjectIdent'] ?? '' );
+				$isProfileVariable = strpos( $ident, self::PROFILE_ARMED_PREFIX ) === 0 || strpos( $ident, self::PROFILE_STATUS_PREFIX ) === 0;
+				if ( $isProfileVariable && !isset( $expected[ $ident ] ) ) {
+					$this->UnregisterVariable( $ident );
+				}
+			}
+			return $tile;
 		}
 
 		// Liefert die ID des scharfzuschaltenden Profils: die Auswahl, wenn sie am Controller
@@ -293,9 +384,12 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			if ( $external !== $this->ReadAttributeBoolean( 'ExternalAlarmManager' ) ) {
 				$this->WriteAttributeBoolean( 'ExternalAlarmManager', $external );
 			}
+			$profiles = ( isset( $state['profiles'] ) && is_array( $state['profiles'] ) ) ? $state['profiles'] : array();
 			if ( isset( $state['profiles'] ) && is_array( $state['profiles'] ) ) {
-				$this->applyProfiles( $state['profiles'] );
+				$this->applyProfiles( $profiles );
 			}
+			// Im globalen Modus je Profil Schalter + Status pflegen (im lokalen Modus aufraeumen)
+			$profileStates = $this->syncProfileVariables( $profiles, $external );
 
 			$status    = (string)( $state['status'] ?? '' );
 			$profileID = (string)( $state['activeProfileId'] ?? '' );
@@ -333,12 +427,16 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				'currentProfile' => $selectedID,
 				'armedAt'        => $armedAt,
 				'breach'         => $breach,
-				'armed'          => $armed
+				'armed'          => $armed,
+				'external'       => $external,
+				'profileStates'  => $profileStates
 			] );
 
 			// Waehrend des Scharf-/Unscharfschaltens kurz nachfassen, damit der Endzustand
 			// auch ohne eingestelltes Abfrageintervall ankommt
-			$this->SetTimerInterval( 'Refresh State', in_array( $status, [ 'arming', 'disarming' ], true ) ? 5000 : 0 );
+			// (gilt auch, wenn nur ein einzelnes Profil gerade scharf geschaltet wird)
+			$transitional = in_array( $status, [ 'arming', 'disarming' ], true ) || in_array( 'arming', array_column( $profileStates, 'status' ), true );
+			$this->SetTimerInterval( 'Refresh State', $transitional ? 5000 : 0 );
 		}
 
 		private function TileKind(): string

@@ -349,6 +349,23 @@
         };
         const [label, cls, dot] = statusMap[status] || [a.status || '—', '', 'err'];
         const armed = a.armed === true;
+        // Globaler Alarm Manager: der Zustand haengt am einzelnen Profil und mehrere Profile
+        // koennen gleichzeitig scharf sein - daher eine Zeile mit eigenem Schalter je Profil
+        const profileStates = a.external === true ? (a.profileStates || []) : [];
+        if (profileStates.length) {
+            const stateDot = { armed: 'ok', arming: 'warn', breach: 'err' };
+            // Die Gesamtanzeige weicht bei Platzmangel zuerst (data-p), die Profilzeilen bleiben
+            let rowsHtml = `<div class="state" data-p="2"><div><span class="big ${cls}">${E(T(label))}</span>
+                ${a.armedAt > 0 && armed ? `<div class="sub">${E(since(Date.now() / 1000 - a.armedAt))}</div>` : ''}</div></div>`;
+            if (a.breach) {
+                rowsHtml += `<div class="state"><span class="txterr">${icon('triangle-exclamation')} ${E(T('Breach detected'))}</span></div>`;
+            }
+            rowsHtml += `<div class="evs" style="flex:none">${profileStates.map((p, i) => `<div class="ev ${i === 0 ? 'first' : ''}">
+                <span class="dot ${stateDot[p.status] || 'unknown'}"></span>
+                <div class="d"><div>${E(p.name)}</div><div class="s">${E(T((statusMap[p.status] || [p.status])[0]))}</div></div>
+                <button class="toggle sm" role="switch" aria-checked="${p.armed === true}" aria-label="${E(p.name)}" data-profarm="${E(p.ident)}"></button></div>`).join('')}</div>`;
+            return head('shield-halved', a.name || 'Alarm', `${num(profileStates.filter((p) => p.armed).length)} / ${num(profileStates.length)} ${T('profiles armed')}`, dot) + rowsHtml + '<div class="foot"></div>';
+        }
         let body = `<div class="state"><div><span class="big ${cls}" id="alarmState">${E(T(label))}</span>
             ${a.armedAt > 0 && armed ? `<div class="sub">${E(since(Date.now() / 1000 - a.armedAt))}</div>` : ''}</div>
             <button class="toggle" role="switch" aria-checked="${armed}" aria-label="Alarm"></button></div>`;
@@ -462,6 +479,24 @@
         if (recChip) {
             box.querySelectorAll('[data-recmode]').forEach((c) => c.classList.toggle('on', c === recChip));
             requestAction('RecordingMode', recChip.dataset.recmode);
+            return;
+        }
+        const profileToggle = event.target.closest('[data-profarm]');
+        if (profileToggle) {
+            const on = profileToggle.getAttribute('aria-checked') === 'true';
+            // Scharf-/Unscharfschalten ist sicherheitsrelevant: zweites Tippen bestaetigt
+            if (!profileToggle.classList.contains('armed')) {
+                box.querySelectorAll('[data-profarm].armed').forEach((t) => t.classList.remove('armed'));
+                profileToggle.classList.add('armed');
+                profileToggle.title = T(on ? 'Tap again to disarm' : 'Tap again to arm');
+                clearTimeout(armTimer);
+                armTimer = setTimeout(render, 4000);
+                return;
+            }
+            clearTimeout(armTimer);
+            profileToggle.classList.remove('armed');
+            profileToggle.setAttribute('aria-checked', String(!on));
+            requestAction(profileToggle.dataset.profarm, !on);
             return;
         }
         const profileChip = event.target.closest('[data-profile]');

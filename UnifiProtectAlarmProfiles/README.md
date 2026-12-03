@@ -25,9 +25,21 @@ offizielle UniFi Protect Integration API (`/proxy/protect/integration/v1`) zu:
 | Alarm scharf schalten | `POST /arm-profiles/enable` | `POST /external/arm-profiles/{id}/actions/arm` |
 | Alarm unscharf schalten | `POST /arm-profiles/disable` | `POST /external/arm-profiles/{id}/actions/disarm` |
 
-Im globalen Modus hängt der Zustand am einzelnen Profil. Das Modul bildet ihn auf die bekannten
-Statuswerte ab (`disarmed` → `disabled`, `arming`, `armed`, `breaching`/`breached` → `breach`); angezeigt
-wird das Profil mit dem kritischsten Zustand. Unscharfschalten betrifft alle nicht-unscharfen Profile.
+Im globalen Modus hängt der Zustand am einzelnen Profil, und mehrere Profile können gleichzeitig scharf
+sein. Das Modul legt dort je Profil zwei zusätzliche Variablen an:
+
+| Variable | Typ | Beschreibung |
+| --- | --- | --- |
+| `<Profilname> - Alarm scharf` (`PA_<Profil-ID>`) | Boolean (Schalter) | Schaltet genau dieses Profil scharf bzw. unscharf. |
+| `<Profilname> - Alarm-Status` (`PS_<Profil-ID>`) | String | Zustand dieses Profils (`disabled`, `arming`, `armed`, `breach`). |
+
+Die Zustände der API werden dabei auf die bekannten Statuswerte abgebildet (`disarmed` → `disabled`,
+`arming`, `armed`, `breaching`/`breached` → `breach`). Die übrigen Variablen bleiben als Gesamtsicht
+erhalten: "Alarm scharf" ist wahr, sobald irgendein Profil scharf ist, "Alarm-Status" und "Aktives Profil"
+zeigen das Profil mit dem kritischsten Zustand. Der Gesamt-Schalter schaltet beim Einschalten das gewählte
+Profil scharf und beim Ausschalten alle scharfen Profile unscharf. Wird ein Profil am Controller gelöscht,
+entfernt das Modul dessen Variablen; Namen und Positionen der Variablen werden nach dem Anlegen nicht mehr
+verändert.
 
 ## Statusvariablen
 

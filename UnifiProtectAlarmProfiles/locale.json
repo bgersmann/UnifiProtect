@@ -38,7 +38,8 @@
             "Detected mode: ": "Erkannte Betriebsart: ",
             "Global alarm manager": "Globaler Alarm-Manager",
             "Local alarm manager": "Lokaler Alarm-Manager",
-            "Please select an alarm profile before arming.": "Bitte vor dem Scharfschalten ein Alarmprofil auswählen."
+            "Please select an alarm profile before arming.": "Bitte vor dem Scharfschalten ein Alarmprofil auswählen.",
+            "profiles armed": "Profile scharf"
         }
     }
 }
