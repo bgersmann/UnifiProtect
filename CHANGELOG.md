@@ -1,5 +1,11 @@
 # Changelog
 
+## Version 2.4 (2026-12-03)
+
+- **Alarmprofile mit Protect 7.4:** Ab Protect 7.4 (mit UniFi OS 6.1) läuft die Alarmverwaltung über den globalen Alarm-Manager ("Automations" / "Alarm Security"), die bisherigen Endpunkte liefern dort keine Profile mehr. **UnifiProtectAlarmProfiles** unterstützt jetzt beide Betriebsarten und erkennt sie automatisch am NVR-Flag `useExternalAlarmManager`.
+- **Mehrere Profile gleichzeitig:** Im globalen Modus gibt es je Profil einen eigenen Schalter und Status; die Kachel zeigt eine Zeile je Profil. Die bisherigen Variablen bleiben als Gesamtsicht erhalten.
+- **Webhook-Automations automatisch:** **UnifiWebhook** liest die Automations mit Webhook-Auslöser selbst vom Controller und bietet je Automation eine Checkbox "Aktiv in IP-Symcon" (Auslöse-Variable und Kachel-Button). Benötigt die im Gateway aktivierte inoffizielle API; die manuelle Webhook-Liste bleibt nutzbar.
+
 ## Version 2.3 (2026-11-27)
 
 ### Inoffizielle API: Privatsphäre & Aufzeichnungs-Modus (Beitrag von demel42, danke!)
@@ -14,14 +20,6 @@ Das Gateway kann zusätzlich zur offiziellen Integration API die inoffizielle Pr
 **Abruf-Strategie:** Die privAPI wird sparsam abgefragt — beim Übernehmen der Einstellungen, beim Vollabgleich (fullSync/stündlicher Fallback) und gesammelt 10 s nach WebSocket-Änderungen (Debounce mit garantierter Ausführung auch bei durchgehendem Event-Strom).
 
 **Nacharbeiten am Beitrag:** Passwort/Token erscheinen nicht mehr im Debug, Retry-/Semaphore-Logik der HTTP-Schicht korrigiert (Endlos-Retry, Mehrfach-Freigabe), invertierte Vergleiche beim Wiederherstellen von Mikrofon/Aufzeichnung behoben.
-
-### Alarmprofile mit Protect 7.4 (globaler Alarm-Manager)
-
-Mit Protect 7.4 und UniFi OS 6.1 stellt Ubiquiti alle Anlagen auf den globalen Alarm-Manager um ("Automations" / "Alarm Security"); die bisherigen lokalen Endpunkte antworten dann nur noch mit einem Fehler und das Modul zeigte keine Profile mehr. **UnifiProtectAlarmProfiles** unterstützt jetzt beide Betriebsarten und erkennt sie automatisch am NVR-Flag `useExternalAlarmManager`: Im globalen Modus werden die Profile über `/external/arm-profiles` gelesen und einzeln scharf/unscharf geschaltet. Da dort mehrere Profile gleichzeitig scharf sein können, gibt es im globalen Modus zusätzlich je Profil einen eigenen Schalter und Status; die Kachel zeigt eine Zeile je Profil. Die bisherigen Variablen bleiben als Gesamtsicht erhalten. Während des Scharf-/Unscharfschaltens wird der Zustand automatisch im 5-Sekunden-Takt nachgeführt.
-
-### Webhook-Automations automatisch einlesen
-
-**UnifiWebhook** liest die Automations mit Webhook-Auslöser jetzt selbst vom Controller (über die inoffizielle API, da die offizielle Webhooks nur senden kann) und zeigt sie im Konfigurationsformular mit Name, Webhook-ID und Aktiv-Status in Protect an. Je Automation legt eine Checkbox "Aktiv in IP-Symcon" fest, ob eine Auslöse-Variable angelegt wird; aktivierte Automations erscheinen auch als Button in der Kachel. Die manuelle Webhook-Liste bleibt unverändert nutzbar.
 
 ### Weitere Änderungen
 
