@@ -375,6 +375,10 @@ declare(strict_types=1);
 						$payload = json_decode($data->Param1, true);
 						$ret = $this->privApi_setPrivacy($data->ID, $payload['enabled'], $payload['micVolume'], $payload['recordingMode']);
 						return serialize($ret);
+					case 'ptzGoto':
+						return serialize($this->ptzGoto($data->ID, (string)$data->Param1));
+					case 'privApi_getPtzPresets':
+						return serialize($this->privApi_getPtzPresets($data->ID));
 					default:
 						$this->SendDebug("UnifiPGW", "Unknown API: " . $data->Api, 0);
 						break;
@@ -617,6 +621,89 @@ declare(strict_types=1);
 				// Semaphore freigeben
 				IPS_SemaphoreLeave("UnifiProtectAPI");
 			}
+		}
+
+		/**
+		 * POST ohne Body fuer Endpunkte, die mit 204 und leerem Body antworten (PTZ goto).
+		 * getApiDataPost wertet einen leeren Body als JSON-Fehler und eignet sich dafuer nicht.
+		 * Fehler einer einzelnen Kamera (z.B. 404 bei Kameras ohne PTZ) setzen bewusst nicht
+		 * den Status des Gateways.
+		 */
+		private function postApiNoContent(string $endpoint): bool {
+			$maxRetries = 2;
+			$retry = 0;
+			do {
+				if (!IPS_SemaphoreEnter("UnifiProtectAPI", 500)) {
+					$this->SendDebug("UnifiPGW", "Semaphore Timeout - Request abgebrochen", 0);
+					return false;
+				}
+				try {
+					$starttime = microtime(true);
+					$ServerAddress = $this->ReadPropertyString('ServerAddress');
+					$APIKey = $this->ReadPropertyString('APIKey');
+					$responseHeaders = [];
+					$ch = curl_init();
+					curl_setopt($ch, CURLOPT_URL, 'https://' . $ServerAddress . '/proxy/protect/integration/v1' . $endpoint);
+					curl_setopt($ch, CURLOPT_POST, true);
+					curl_setopt($ch, CURLOPT_POSTFIELDS, '');
+					curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+					curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+					curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
+					curl_setopt($ch, CURLOPT_HTTPHEADER, ['X-API-KEY:' . $APIKey]);
+					curl_setopt($ch, CURLOPT_SSLVERSION, 'CURL_SSLVERSION_TLSv1');
+					curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+					curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+					curl_setopt($ch, CURLOPT_HEADERFUNCTION, static function ($chCurl, $header) use (&$responseHeaders) {
+						$len = strlen($header);
+						$parts = explode(':', $header, 2);
+						if (count($parts) === 2) {
+							$responseHeaders[strtolower(trim($parts[0]))] = trim($parts[1]);
+						}
+						return $len;
+					});
+					$RawData = curl_exec($ch);
+					$curl_error = curl_error($ch);
+					$httpCode = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+					curl_close($ch);
+
+					$this->SendDebug("UnifiPGW", "POST " . $endpoint . ": httpcode=" . $httpCode . ", body=" . (is_string($RawData) ? $RawData : ''), 0);
+
+					if ($RawData === false) {
+						$this->SendDebug("UnifiPGW", "Curl error: " . $curl_error, 0);
+						return false;
+					}
+
+					if ($httpCode === 429) {
+						$retryAfterHeader = $responseHeaders['retry-after'] ?? '';
+						$retryAfter = is_numeric($retryAfterHeader) ? max(0.5, (float)$retryAfterHeader) : 0.5;
+						$this->SendDebug("UnifiPGW", "Rate Limit erreicht, warte " . $retryAfter . "s", 0);
+						$retry++;
+						usleep((int)($retryAfter * 1_000_000));
+						continue;
+					}
+
+					$elapsed = microtime(true) - $starttime;
+					if ($elapsed < 0.05) {
+						usleep((int)((0.05 - $elapsed) * 1_000_000));
+					}
+					return $httpCode === 204;
+				} finally {
+					IPS_SemaphoreLeave("UnifiProtectAPI");
+				}
+			} while ($retry < $maxRetries);
+
+			return false;
+		}
+
+		// Faehrt eine PTZ-Kamera auf einen Preset-Slot (-1 = Home) ueber die offizielle API
+		private function ptzGoto(string $cameraID, string $slot): bool {
+			if ($cameraID === '' || !preg_match('/^-?\d+$/', $slot) || (int)$slot < -1) {
+				$this->SendDebug("UnifiPGW", "ptzGoto: ungueltige Kamera oder Slot (" . $cameraID . ", " . $slot . ")", 0);
+				return false;
+			}
+			$ok = $this->postApiNoContent('/cameras/' . rawurlencode($cameraID) . '/ptz/goto/' . (int)$slot);
+			$this->SendDebug("UnifiPGW", "ptzGoto: camera=" . $cameraID . ", slot=" . (int)$slot . ", ok=" . ($ok ? 'true' : 'false'), 0);
+			return $ok;
 		}
 
 		public function getProtectVersion ():string {
@@ -1570,7 +1657,7 @@ declare(strict_types=1);
         return $jtoken;
     }
 
-    private function privApi_http(string $endpoint, string $method, array $postfields, bool $logBody = true)
+    private function privApi_http(string $endpoint, string $method, array $postfields, bool $logBody = true, bool $setStatusOnError = true)
     {
         $host = $this->ReadPropertyString('ServerAddress');
 
@@ -1666,7 +1753,9 @@ declare(strict_types=1);
                     return $body;
                 } else {
                     $this->SendDebug("UnifiPGW", "privApi_http: Request fehlgeschlagen", 0);
-                    $this->SetStatus($httpcode);
+                    if ($setStatusOnError) {
+                        $this->SetStatus($httpcode);
+                    }
                     return false;
                 }
                 $retry++;
@@ -1770,6 +1859,42 @@ declare(strict_types=1);
 
     // Sensor ueber die inoffizielle API lesen: liefert u.a. das airQuality-Objekt des
     // UP-AirQuality (aqi, vape, tvoc, voc, co2, pm*, nox), das die Integration API nicht bereitstellt
+    /**
+     * Preset-Namen einer PTZ-Kamera ueber die inoffizielle API. Die offizielle API kennt nur
+     * Slots ohne Namen. Zurueck gehen nur Slot und Name - die Positionsdaten (ptz) verlassen
+     * das Gateway nicht. Liefert false bei einem Fehler, [] wenn keine Presets vorhanden sind.
+     */
+    private function privApi_getPtzPresets(string $deviceId)
+    {
+        if ($this->privApi_enabled() == false || $deviceId === '') {
+            return false;
+        }
+        // 404 heisst hier "Kamera ohne Preset-Endpunkt", nicht "Gateway gestoert"
+        $body = $this->privApi_http('/cameras/' . rawurlencode($deviceId) . '/ptz/preset', 'GET', [], true, false);
+        if ($body === false) {
+            return false;
+        }
+        $list = json_decode((string)$body, true);
+        if (!is_array($list)) {
+            return [];
+        }
+        if (array_key_exists('slot', $list)) {
+            $list = [$list];
+        }
+        $result = [];
+        foreach ($list as $preset) {
+            if (!is_array($preset) || !isset($preset['slot']) || !is_numeric($preset['slot'])) {
+                continue;
+            }
+            $result[] = [
+                'slot' => (int)$preset['slot'],
+                'name' => trim((string)($preset['name'] ?? '')),
+            ];
+        }
+        $this->SendDebug("UnifiPGW", "privApi_getPtzPresets: " . json_encode($result), 0);
+        return $result;
+    }
+
     private function privApi_getSensor(string $deviceId)
     {
         $body = $this->privApi_http('/sensors/' . $deviceId, 'GET', []);

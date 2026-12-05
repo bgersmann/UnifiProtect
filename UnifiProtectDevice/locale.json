@@ -83,7 +83,15 @@
             "Privacy switch": "Privatsphäre-Schalter",
             "These functions use the unofficial Protect API and require it to be enabled in the gateway (local user + password).": "Diese Funktionen nutzen die inoffizielle Protect-API und setzen voraus, dass diese im Gateway aktiviert ist (lokaler Benutzer + Passwort).",
             "These values are only provided by the unofficial Protect API and require it to be enabled in the gateway (local user + password).": "Diese Werte liefert ausschließlich die inoffizielle Protect-API; sie muss im Gateway aktiviert sein (lokaler Benutzer + Passwort).",
-            "Unofficial API is not enabled or not configured in the gateway.": "Die inoffizielle API ist im Gateway nicht aktiviert oder nicht konfiguriert."
+            "Unofficial API is not enabled or not configured in the gateway.": "Die inoffizielle API ist im Gateway nicht aktiviert oder nicht konfiguriert.",
+            "PTZ-Presets": "PTZ-Presets",
+            "Preset": "Preset",
+            "Presets": "Presets",
+            "Home": "Home",
+            "Slot": "Slot",
+            "Moves a PTZ camera to a saved preset. The variable holds the last preset sent, not the current position.": "Fährt eine PTZ-Kamera auf ein gespeichertes Preset. Die Variable zeigt das zuletzt gesendete Preset, nicht die aktuelle Position.",
+            "Preset names are read from the controller via the unofficial API. Empty slots are not shown.": "Die Preset-Namen werden über die inoffizielle API vom Controller gelesen. Leere Slots werden nicht angezeigt.",
+            "The unofficial API is not enabled in the gateway: enter the preset slots and names manually (slot -1 = Home, 0 and up = further presets).": "Die inoffizielle API ist im Gateway nicht aktiviert: Preset-Slots und Namen bitte manuell eintragen (Slot -1 = Home, ab 0 = weitere Presets)."
         }
     }
 }

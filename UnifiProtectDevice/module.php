@@ -13,6 +13,9 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 
 		private static $privApi_delay = 10 * 1000;
 
+		// Feste Position: die Preset-Variable wird auch ausserhalb von ApplyChanges gepflegt
+		private const PRESET_POSITION = 202;
+
 		public function Create() : void
 		{
 			//Never delete this line!
@@ -49,6 +52,11 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			// Einzeln aktivierbare Funktionen der inoffiziellen API (Kamera)
 			$this->RegisterPropertyBoolean( 'privPrivacy', false );
 			$this->RegisterPropertyBoolean( 'privRecordingMode', false );
+			// PTZ-Presets: Anfahren ueber die offizielle API, Namen aus der inoffiziellen API
+			// oder aus der manuellen Liste
+			$this->RegisterPropertyBoolean( 'ptzPresets', false );
+			$this->RegisterPropertyString( 'ptzPresetList', '[]' );
+			$this->RegisterAttributeString( 'ptzPresetOptions', '[]' );
 			$this->RegisterAttributeBoolean( 'supportFullHDSnapshot', false );
 			$this->RegisterAttributeString( 'prevValues4Privacy', '' );
 			$this->RegisterTimer( 'Collect Data', 0, "UNIFIPDV_getData(\$_IPS['TARGET']);" );
@@ -128,6 +136,8 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				]),
 			];
 			$this->MaintainVariable('RecordingMode', $this->Translate('Recording mode'), VARIABLETYPE_STRING, $recording_presentation, $vpos++, $is_camera && $privRecording);
+			$ptzEnabled = $this->ptzEnabled();
+			$this->MaintainVariable('Preset', $this->Translate('Preset'), VARIABLETYPE_STRING, $this->ptzPresentation($this->ptzStoredPresets()), self::PRESET_POSITION, $ptzEnabled);
 
 			if ($this->ReadPropertyString('DeviceType') == 'Camera') {
 				$this->MaintainAction('micVolume', true);
@@ -141,10 +151,14 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				if ($privRecording) {
 					$this->MaintainAction('RecordingMode', true);
 				}
+				if ($ptzEnabled) {
+					$this->MaintainAction('Preset', true);
+				}
 				// Kachel: Verfuegbarkeit der privAPI-Funktionen nachziehen (null blendet sie aus)
 				$this->TileUpdate([
 					'privacy'       => $privPrivacy ? (bool)@$this->GetValue('Privacy') : null,
-					'recordingMode' => $privRecording ? (string)@$this->GetValue('RecordingMode') : null
+					'recordingMode' => $privRecording ? (string)@$this->GetValue('RecordingMode') : null,
+					'presets'       => $ptzEnabled ? $this->ptzStoredPresets() : []
 				]);
 			}
 
@@ -388,6 +402,11 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 					case 'privApi_setPrivacy':
 						$ret = unserialize($data);
 						$this->SendDebug("UnifiPDevice", "privApi_setPrivacy: ret=" . json_encode($ret), 0);
+						return $ret;
+					case 'ptzGoto':
+					case 'privApi_getPtzPresets':
+						$ret = @unserialize($data);
+						$this->SendDebug("UnifiPDevice", $api . ": ret=" . json_encode($ret), 0);
 						return $ret;
 					default:
 						$this->SendDebug("UnifiPDevice", "Keine Antwortverarbeitung noetig fuer API: " . $api, 0);
@@ -639,6 +658,7 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				if ($this->ReadPropertyBoolean('privRecordingMode')) {
 					$tile['recordingMode'] = (string)@$this->GetValue('RecordingMode');
 				}
+				$tile['presets'] = $this->ptzEnabled() ? $this->ptzStoredPresets() : [];
 			}
 			$this->TileUpdate($tile);
 			if ($this->ReadPropertyBoolean('Active') && $this->HasActiveParent()) {
@@ -829,7 +849,122 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 		public function getData():string {
 			$this->Send("getDeviceData",$this->ReadPropertyString('DeviceType'));
 			$this->fetchPrivApiData();
+			$this->ptzRefreshPresets();
 			return "";
+		}
+
+		/**
+		 * Faehrt die Kamera auf ein Preset (-1 = Home). Die Variable Preset haelt danach den
+		 * zuletzt erfolgreich gesendeten Slot - nicht die aktuelle Position, die die API
+		 * nicht meldet.
+		 */
+		public function GotoPreset(int $slot): bool
+		{
+			if (!$this->ptzEnabled() || !$this->ReadPropertyBoolean('Active')) {
+				$this->SendDebug("UnifiPDevice", "GotoPreset: PTZ-Presets nicht aktiv", 0);
+				return false;
+			}
+			if (!in_array($slot, array_column($this->ptzStoredPresets(), 'slot'), true)) {
+				$this->SendDebug("UnifiPDevice", "GotoPreset: Slot " . $slot . " ist nicht in der Preset-Liste", 0);
+				return false;
+			}
+			$ok = $this->Send('ptzGoto', (string)$slot) === true;
+			if ($ok) {
+				$this->SetValue('Preset', (string)$slot);
+			} else {
+				$this->LogMessage("PTZ goto to slot " . $slot . " failed", KL_WARNING);
+			}
+			return $ok;
+		}
+
+		private function ptzEnabled(): bool
+		{
+			return $this->ReadPropertyString('DeviceType') == 'Camera' && $this->ReadPropertyBoolean('ptzPresets');
+		}
+
+		// Zuletzt uebernommene Preset-Liste [{slot, name}] (ueberdauert Neustart und API-Fehler)
+		private function ptzStoredPresets(): array
+		{
+			$presets = json_decode($this->ReadAttributeString('ptzPresetOptions'), true);
+			return is_array($presets) ? $presets : [];
+		}
+
+		/**
+		 * Bereinigt eine Preset-Liste: leere Slots entfallen, Slot -1 ohne Namen heisst "Home",
+		 * doppelte Slots behalten den ersten Eintrag; sortiert nach Slot (Home zuerst).
+		 */
+		private function ptzNormalizePresets(array $rows): array
+		{
+			$presets = [];
+			foreach ($rows as $row) {
+				if (!is_array($row) || !isset($row['slot']) || !is_numeric($row['slot'])) {
+					continue;
+				}
+				$slot = (int)$row['slot'];
+				$name = trim((string)($row['name'] ?? ''));
+				if ($slot < -1) {
+					continue;
+				}
+				if ($name === '') {
+					if ($slot !== -1) {
+						continue;
+					}
+					$name = $this->Translate('Home');
+				}
+				if (isset($presets[$slot])) {
+					$this->SendDebug("UnifiPDevice", "PTZ-Presets: Slot " . $slot . " doppelt, Eintrag '" . $name . "' ignoriert", 0);
+					continue;
+				}
+				$presets[$slot] = ['slot' => $slot, 'name' => $name];
+			}
+			ksort($presets);
+			return array_values($presets);
+		}
+
+		private function ptzPresentation(array $presets): array
+		{
+			$options = [];
+			foreach ($presets as $preset) {
+				$options[] = ['Value' => (string)$preset['slot'], 'Caption' => (string)$preset['name'], 'IconValue' => '', 'IconActive' => false, 'Color' => -1];
+			}
+			return [
+				'PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION,
+				'ICON'         => 'camera-cctv',
+				'OPTIONS'      => json_encode($options)
+			];
+		}
+
+		private function ptzApplyPresets(array $presets): void
+		{
+			$this->WriteAttributeString('ptzPresetOptions', json_encode($presets));
+			$this->MaintainVariable('Preset', $this->Translate('Preset'), VARIABLETYPE_STRING, $this->ptzPresentation($presets), self::PRESET_POSITION, true);
+			$this->MaintainAction('Preset', true);
+			$this->TileUpdate(['presets' => $presets]);
+		}
+
+		/**
+		 * Liest die Preset-Namen neu: bei aktivierter inoffizieller API vom Controller, sonst
+		 * aus der manuellen Liste. Schlaegt der Abruf fehl, bleibt die bisherige Liste stehen.
+		 */
+		private function ptzRefreshPresets(): void
+		{
+			if (!$this->ptzEnabled()) {
+				return;
+			}
+			if ($this->privApiAvailable()) {
+				$ret = $this->Send('privApi_getPtzPresets', '');
+				if (!is_array($ret)) {
+					$this->SendDebug("UnifiPDevice", "PTZ-Presets: Abruf ueber die inoffizielle API fehlgeschlagen, bisherige Liste bleibt", 0);
+					return;
+				}
+				$rows = $ret;
+			} else {
+				$rows = json_decode($this->ReadPropertyString('ptzPresetList'), true);
+				if (!is_array($rows)) {
+					$rows = [];
+				}
+			}
+			$this->ptzApplyPresets($this->ptzNormalizePresets($rows));
 		}
 
 		// Sind fuer dieses Geraet Funktionen der inoffiziellen API aktiviert?
@@ -915,10 +1050,34 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				$arrayElements[] = array( 'type' => 'RowLayout',  'items' => $arrayOptions );
 				unset($arrayOptions);
 				$arrayElements[] = array( 'type' => 'CheckBox', 'name' => 'SnapshotDisabled', 'caption' => $this->Translate('Disable snapshot (camera does not support snapshots)') );
+				$privApiAvailable = $this->privApiAvailable();
+				// PTZ-Presets: Anfahren laeuft ueber die offizielle API und ist daher immer
+				// bedienbar; nur die Namen haengen an der inoffiziellen API
+				$ptzItems = array();
+				$ptzItems[] = array( 'type' => 'Label', 'label' => $this->Translate('Moves a PTZ camera to a saved preset. The variable holds the last preset sent, not the current position.') );
+				$ptzItems[] = array( 'type' => 'CheckBox', 'name' => 'ptzPresets', 'caption' => $this->Translate('PTZ-Presets') );
+				if ($privApiAvailable) {
+					$ptzItems[] = array( 'type' => 'Label', 'label' => $this->Translate('Preset names are read from the controller via the unofficial API. Empty slots are not shown.') );
+				} else {
+					$ptzItems[] = array( 'type' => 'Label', 'label' => $this->Translate('The unofficial API is not enabled in the gateway: enter the preset slots and names manually (slot -1 = Home, 0 and up = further presets).') );
+					$ptzItems[] = array(
+						'type'     => 'List',
+						'name'     => 'ptzPresetList',
+						'caption'  => $this->Translate('Presets'),
+						'rowCount' => 5,
+						'add'      => true,
+						'delete'   => true,
+						'sort'     => array( 'column' => 'slot', 'direction' => 'ascending' ),
+						'columns'  => array(
+							array( 'caption' => $this->Translate('Slot'), 'name' => 'slot', 'width' => '120px', 'add' => 0, 'edit' => array( 'type' => 'NumberSpinner', 'minimum' => -1 ) ),
+							array( 'caption' => $this->Translate('Name'), 'name' => 'name', 'width' => 'auto', 'add' => '', 'edit' => array( 'type' => 'ValidationTextBox' ) )
+						)
+					);
+				}
+				$arrayElements[] = array( 'type' => 'ExpansionPanel', 'caption' => $this->Translate('PTZ-Presets'), 'expanded' => $this->ReadPropertyBoolean('ptzPresets'), 'items' => $ptzItems );
 				// Funktionen der inoffiziellen API: eigener Block, einzeln aktivierbar.
 				// Nur bedienbar, wenn die API im Gateway aktiviert und konfiguriert ist;
 				// bereits gesetzte Optionen bleiben abschaltbar.
-				$privApiAvailable = $this->privApiAvailable();
 				$privItems = array();
 				$privItems[] = array( 'type' => 'Label', 'label' => $this->Translate('These functions use the unofficial Protect API and require it to be enabled in the gateway (local user + password).') );
 				if (!$privApiAvailable) {
@@ -1086,6 +1245,10 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 						$this->TileUpdate($tile);
 						$this->schedulePrivApiUpdate();
 					}
+					break;
+				case 'Preset':
+					$this->SendDebug("UnifiPDevice", "Preset: goto slot " . json_encode($Value), 0);
+					$this->GotoPreset((int)$Value);
 					break;
 				case 'UpdatePrivApi':
 					$this->UpdatePrivApi();

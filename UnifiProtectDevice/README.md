@@ -46,6 +46,7 @@ ID-Anzeigen | ID als Variable anlegen
 Stream Niedrig/Mittel/Hoch | Stream in entsprechender Auflösung anlegen (Schaltet auch Stream in Unifi Protect ein/aus!!)
 Snapshot-Timer aktiv / Snapshot-Timer (s) | Snapshot der Kamera zyklisch aktualisieren
 Snapshot deaktivieren | Für Fremdkameras (z.B. ONVIF), die keinen Snapshot liefern: entfernt Snapshot-Variable, Medienobjekt und Kachel-Buttons
+Block "PTZ-Presets" | Nur Kamera: Checkbox "PTZ-Presets" legt die Variable `Preset` und die Preset-Chips in der Kachel an. Angefahren wird über die offizielle API. Die Namen kommen bei aktivierter inoffizieller API vom Controller, sonst aus einer manuellen Liste (Slot/Name; Slot -1 = Home, ab 0 weitere Presets). Leere Slots werden nicht angezeigt
 Block "Inoffizielle API" | Einzeln aktivierbare Funktionen der inoffiziellen Protect-API — Kamera: Privatsphäre-Schalter und Aufzeichnungs-Modus; UP-AirQuality: die einzelnen Luftqualitätswerte. Nur bedienbar, wenn die inoffizielle API im Gateway aktiviert und konfiguriert ist
 Anzeigename der Kachel (optional) | Überschreibt nur den Titel der HTML-Kachel; Instanz und Gerät werden nicht umbenannt
 Temperatur/Luftfeuchtigkeit/… | Je nach Gerätetyp (UP-Sense, UP-AirQuality): Messwert-Variablen per Checkbox aktivieren
@@ -68,6 +69,7 @@ Die Statusvariablen/Kategorien werden automatisch angelegt. Das Löschen einzeln
 | Air Quality Index / Vape Index / TVOC / VOC / CO2 / PM1.0 / PM2.5 / PM4.0 / PM10 / NOX | Integer/Float | Luftqualitätswerte des UP-AirQuality. Die Integration API liefert sie derzeit nicht — zum Auslesen die Option "Inoffizielle API nutzen" aktivieren |
 | Privacy      | Boolean  | Privatsphäre-Modus der Kamera (inoffizielle API): legt eine bildfüllende Privacy-Zone an, schaltet das Mikrofon stumm und die Aufzeichnung ab; beim Ausschalten werden die vorherigen Werte wiederhergestellt |
 | RecordingMode | String  | Aufzeichnungs-Modus der Kamera (inoffizielle API): Adaptiv/Immer/Nie/Zeitplan/nur Ereignisse |
+| Preset       | String   | PTZ-Preset anfahren (Wert = Slot, Anzeige = Name). Die Variable ist ein Befehl: sie zeigt das zuletzt erfolgreich gesendete Preset, nicht die aktuelle Position — die API meldet die Position nicht |
 
 #### Profile
 
@@ -79,7 +81,7 @@ keine vorhanden
 - Steuerung von Geräten und Anzeige von Ereignissen
 - Visualisierung von Status und Sensorwerten
 - Eigene HTML-Kachel für die Kachel-Visualisierung (ab IP-Symcon 8.2), je nach Gerätetyp:
-  - Kamera: Verbindungsstatus, Mikrofon, LCD-Nachricht, Snapshot erstellen sowie Buttons zum Öffnen von Stream und Snapshot (Öffnen-Buttons ab Symcon 8.2-Visualisierung); mit aktivierter inoffizieller API zusätzlich Privatsphäre-Schalter und Aufzeichnungs-Modus-Auswahl
+  - Kamera: Verbindungsstatus, Mikrofon, LCD-Nachricht, Snapshot erstellen sowie Buttons zum Öffnen von Stream und Snapshot (Öffnen-Buttons ab Symcon 8.2-Visualisierung); mit aktivierter inoffizieller API zusätzlich Privatsphäre-Schalter und Aufzeichnungs-Modus-Auswahl; mit aktivierten PTZ-Presets ein Chip je Preset zum Anfahren (ohne Markierung des aktiven Presets)
   - Speaker: Status, Lautstärken, Modus
   - UP-Sense: Temperatur, Luftfeuchte, Beleuchtung, Batterie
   - UP-AirQuality: Luftqualitätsindex, CO2, Feinstaub und weitere Messwerte
@@ -92,6 +94,9 @@ Fordert die aktuellen Gerätedaten vom Controller an und aktualisiert Variablen 
 
 `void UNIFIPDV_updateSnapshot(integer $InstanzID);`
 Erstellt einen neuen Snapshot der Kamera (nur Gerätetyp Kamera).
+
+`bool UNIFIPDV_GotoPreset(integer $InstanzID, integer $Slot);`
+Fährt die Kamera auf ein PTZ-Preset (-1 = Home). Nur für Slots aus der aktuellen Preset-Liste; liefert `true`, wenn der Controller den Befehl angenommen hat. Setzt danach die Variable `Preset`.
 
 `void UNIFIPDV_Send(integer $InstanzID, string $Api, string $Param1);`
 Interne Sende-Funktion zum Gateway (z.B. `getStreams`, `getSnapshot`); wird von den Formular-Buttons verwendet.
