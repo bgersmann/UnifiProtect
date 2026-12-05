@@ -13,6 +13,18 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 
 		private static $privApi_delay = 10 * 1000;
 
+		// Feste Position: die Preset-Variable wird auch ausserhalb von ApplyChanges gepflegt
+		private const PRESET_POSITION = 202;
+		private const PATROL_POSITION = 203;
+
+		// Drift-Schwellen in Motorschritten (wie unifi-ptz-better-patrol): darueber gilt eine
+		// Abweichung vom Preset als Bewegung der Kamera
+		private const DRIFT_PAN = 200;
+		private const DRIFT_TILT = 200;
+		private const DRIFT_ZOOM = 30;
+		// Abfrageintervall waehrend einer Pause (Bewegung, Tracking, manuelle Steuerung)
+		private const PATROL_HOLD_POLL = 5;
+
 		public function Create() : void
 		{
 			//Never delete this line!
@@ -49,11 +61,35 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			// Einzeln aktivierbare Funktionen der inoffiziellen API (Kamera)
 			$this->RegisterPropertyBoolean( 'privPrivacy', false );
 			$this->RegisterPropertyBoolean( 'privRecordingMode', false );
+			// PTZ-Presets: Anfahren ueber die offizielle API, Namen aus der inoffiziellen API
+			// oder aus der manuellen Liste
+			$this->RegisterPropertyBoolean( 'ptzPresets', false );
+			$this->RegisterPropertyString( 'ptzPresetList', '[]' );
+			$this->RegisterAttributeString( 'ptzPresetOptions', '[]' );
+			$this->RegisterAttributeString( 'ptzMissingSlots', '[]' );
+			$this->RegisterAttributeString( 'ptzPresetPositions', '{}' );
+			// Patrol: eigene Rundfahrt ueber ausgewaehlte Presets
+			$this->RegisterPropertyBoolean( 'patrolEnabled', false );
+			$this->RegisterPropertyString( 'patrolPresets', '[]' );
+			$this->RegisterPropertyInteger( 'patrolDwell', 30 );
+			$this->RegisterPropertyInteger( 'patrolSettle', 10 );
+			$this->RegisterPropertyBoolean( 'patrolMotionAware', true );
+			$this->RegisterPropertyInteger( 'patrolMotionHold', 15 );
+			$this->RegisterPropertyInteger( 'patrolMaxMotionWait', 300 );
+			$this->RegisterPropertyInteger( 'patrolMaxSmartWait', 1800 );
+			$this->RegisterPropertyBoolean( 'patrolManualDetect', true );
+			$this->RegisterPropertyInteger( 'patrolManualHold', 120 );
+			$this->RegisterPropertyBoolean( 'patrolAutoTracking', false );
+			$this->RegisterPropertyString( 'patrolAutoTrackingTypes', 'person' );
+			$this->RegisterPropertyBoolean( 'patrolHomeOnStop', false );
+			// true, solange das Modul Auto-Tracking eingeschaltet hat (muss beim Stopp zurueck)
+			$this->RegisterAttributeBoolean( 'patrolTrackingSet', false );
 			$this->RegisterAttributeBoolean( 'supportFullHDSnapshot', false );
 			$this->RegisterAttributeString( 'prevValues4Privacy', '' );
 			$this->RegisterTimer( 'Collect Data', 0, "UNIFIPDV_getData(\$_IPS['TARGET']);" );
 			$this->RegisterTimer( 'Update Snapshot', 0, "UNIFIPDV_updateSnapshot(\$_IPS['TARGET']);" );
 			$this->RegisterTimer('UpdatePrivApi', 0, 'IPS_RequestAction(' . $this->InstanceID . ', "UpdatePrivApi", "");');
+			$this->RegisterTimer('PatrolTick', 0, 'IPS_RequestAction(' . $this->InstanceID . ', "PatrolTick", "");');
 		}
 
 		public function Destroy(): void
@@ -128,6 +164,8 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				]),
 			];
 			$this->MaintainVariable('RecordingMode', $this->Translate('Recording mode'), VARIABLETYPE_STRING, $recording_presentation, $vpos++, $is_camera && $privRecording);
+			$ptzEnabled = $this->ptzEnabled();
+			$this->MaintainVariable('Preset', $this->Translate('Preset'), VARIABLETYPE_STRING, $this->ptzPresentation($this->ptzStoredPresets()), self::PRESET_POSITION, $ptzEnabled);
 
 			if ($this->ReadPropertyString('DeviceType') == 'Camera') {
 				$this->MaintainAction('micVolume', true);
@@ -141,10 +179,16 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				if ($privRecording) {
 					$this->MaintainAction('RecordingMode', true);
 				}
+				if ($ptzEnabled) {
+					$this->MaintainAction('Preset', true);
+				}
 				// Kachel: Verfuegbarkeit der privAPI-Funktionen nachziehen (null blendet sie aus)
 				$this->TileUpdate([
 					'privacy'       => $privPrivacy ? (bool)@$this->GetValue('Privacy') : null,
-					'recordingMode' => $privRecording ? (string)@$this->GetValue('RecordingMode') : null
+					'recordingMode' => $privRecording ? (string)@$this->GetValue('RecordingMode') : null,
+					'presets'        => $ptzEnabled ? $this->ptzStoredPresets() : [],
+					'presetsMissing' => $ptzEnabled ? $this->ptzMissingSlots() : [],
+					'patrol'         => $this->patrolTileState()
 				]);
 			}
 
@@ -246,6 +290,8 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				$this->getData();
 			}
 
+
+			$this->patrolApplyChanges();
 
 			$this->MaintainVariable( 'State', $this->Translate( 'State' ), 3, [ 'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
 																				'OPTIONS'=> '[{"Value":"CONNECTED","Caption":"'.$this->Translate( 'Connected' ).'","IconActive":false,"IconValue":"","ColorActive":true,"ColorValue":65280},{"Value":"CONNECTING","Caption":"'.$this->Translate( 'Connecting' ).'","IconActive":false,"IconValue":"","ColorActive":true,"ColorValue":16776960},{"Value":"DISCONNECTED","Caption":"'.$this->Translate( 'Disconnected' ).'","IconActive":false,"IconValue":"","ColorActive":true,"ColorValue":16711680}]'
@@ -388,6 +434,15 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 					case 'privApi_setPrivacy':
 						$ret = unserialize($data);
 						$this->SendDebug("UnifiPDevice", "privApi_setPrivacy: ret=" . json_encode($ret), 0);
+						return $ret;
+					case 'ptzGoto':
+					case 'privApi_getPtzPresets':
+					case 'privApi_getPatrolState':
+					case 'privApi_getPtzHome':
+					case 'privApi_getPtzPosition':
+					case 'privApi_setAutoTracking':
+						$ret = @unserialize($data);
+						$this->SendDebug("UnifiPDevice", $api . ": ret=" . json_encode($ret), 0);
 						return $ret;
 					default:
 						$this->SendDebug("UnifiPDevice", "Keine Antwortverarbeitung noetig fuer API: " . $api, 0);
@@ -639,6 +694,9 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				if ($this->ReadPropertyBoolean('privRecordingMode')) {
 					$tile['recordingMode'] = (string)@$this->GetValue('RecordingMode');
 				}
+				$tile['presets'] = $this->ptzEnabled() ? $this->ptzStoredPresets() : [];
+				$tile['presetsMissing'] = $this->ptzEnabled() ? $this->ptzMissingSlots() : [];
+				$tile['patrol'] = $this->patrolTileState();
 			}
 			$this->TileUpdate($tile);
 			if ($this->ReadPropertyBoolean('Active') && $this->HasActiveParent()) {
@@ -829,7 +887,739 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 		public function getData():string {
 			$this->Send("getDeviceData",$this->ReadPropertyString('DeviceType'));
 			$this->fetchPrivApiData();
+			$this->ptzRefreshPresets();
 			return "";
+		}
+
+		/**
+		 * Faehrt die Kamera auf ein Preset (-1 = Home). Die Variable Preset haelt danach den
+		 * zuletzt erfolgreich gesendeten Slot - nicht die aktuelle Position, die die API
+		 * nicht meldet.
+		 */
+		public function GotoPreset(int $slot): bool
+		{
+			return $this->ptzGoto($slot) === '';
+		}
+
+		/**
+		 * Fuehrt den Preset-Befehl aus und liefert '' bei Erfolg, sonst eine lesbare Fehlermeldung.
+		 * Ein auf der Kamera nicht belegter Slot wird in der Kachel markiert; bei aktivierter
+		 * inoffizieller API wird die Preset-Liste sofort neu gelesen.
+		 */
+		private function ptzGoto(int $slot): string
+		{
+			if (!$this->ptzEnabled() || !$this->ReadPropertyBoolean('Active')) {
+				$this->SendDebug("UnifiPDevice", "GotoPreset: PTZ-Presets nicht aktiv", 0);
+				return $this->Translate('PTZ presets are not enabled for this instance.');
+			}
+			$name = null;
+			foreach ($this->ptzStoredPresets() as $preset) {
+				if ($preset['slot'] === $slot) {
+					$name = (string)$preset['name'];
+					break;
+				}
+			}
+			if ($name === null) {
+				$this->SendDebug("UnifiPDevice", "GotoPreset: Slot " . $slot . " ist nicht in der Preset-Liste", 0);
+				return sprintf($this->Translate('Slot %d is not in the preset list.'), $slot);
+			}
+			$ret = $this->Send('ptzGoto', (string)$slot);
+			if (is_array($ret) && ($ret['ok'] ?? false) === true) {
+				$this->SetValue('Preset', (string)$slot);
+				$this->ptzMarkMissing($slot, false);
+				$this->patrolPauseForManualControl();
+				return '';
+			}
+			$reason = is_array($ret) ? (string)($ret['reason'] ?? 'failed') : 'no_response';
+			if ($reason === 'preset_not_found') {
+				$message = sprintf($this->Translate('Preset "%s" (slot %d) does not exist on the camera. Save the preset in UniFi Protect or remove it from the preset list.'), $name, $slot);
+				$this->LogMessage($message, KL_WARNING);
+				$this->ptzMarkMissing($slot, true);
+				if ($this->privApiAvailable()) {
+					$this->ptzRefreshPresets();
+				}
+				return $message;
+			}
+			$detail = $reason === 'no_response' ? $this->Translate('no response from the gateway or controller') : ('HTTP ' . (int)($ret['code'] ?? 0) . (($ret['error'] ?? '') !== '' ? ', ' . $ret['error'] : ''));
+			$message = sprintf($this->Translate('Moving to preset "%s" (slot %d) failed: %s'), $name, $slot, $detail);
+			$this->LogMessage($message, KL_WARNING);
+			return $message;
+		}
+
+		// Merkt Slots, die laut Kamera nicht belegt sind; die Kachel zeigt sie als Warnung
+		private function ptzMarkMissing(int $slot, bool $missing): void
+		{
+			$slots = array_values(array_filter($this->ptzMissingSlots(), fn ($s) => $s !== $slot));
+			if ($missing) {
+				$slots[] = $slot;
+			}
+			$this->WriteAttributeString('ptzMissingSlots', json_encode($slots));
+			$this->TileUpdate(['presetsMissing' => $slots]);
+		}
+
+		private function ptzMissingSlots(): array
+		{
+			$slots = json_decode($this->ReadAttributeString('ptzMissingSlots'), true);
+			return is_array($slots) ? array_map('intval', $slots) : [];
+		}
+
+		private function ptzEnabled(): bool
+		{
+			return $this->ReadPropertyString('DeviceType') == 'Camera' && $this->ReadPropertyBoolean('ptzPresets');
+		}
+
+		// Zuletzt uebernommene Preset-Liste [{slot, name}] (ueberdauert Neustart und API-Fehler)
+		private function ptzStoredPresets(): array
+		{
+			$presets = json_decode($this->ReadAttributeString('ptzPresetOptions'), true);
+			return is_array($presets) ? $presets : [];
+		}
+
+		/**
+		 * Bereinigt eine Preset-Liste: leere Slots entfallen, Slot -1 ohne Namen heisst "Home",
+		 * doppelte Slots behalten den ersten Eintrag; sortiert nach Slot (Home zuerst).
+		 */
+		private function ptzNormalizePresets(array $rows): array
+		{
+			$presets = [];
+			foreach ($rows as $row) {
+				if (!is_array($row) || !isset($row['slot']) || !is_numeric($row['slot'])) {
+					continue;
+				}
+				$slot = (int)$row['slot'];
+				$name = trim((string)($row['name'] ?? ''));
+				if ($slot < -1) {
+					continue;
+				}
+				if ($name === '') {
+					if ($slot !== -1) {
+						continue;
+					}
+					$name = $this->Translate('Home');
+				}
+				if (isset($presets[$slot])) {
+					$this->SendDebug("UnifiPDevice", "PTZ-Presets: Slot " . $slot . " doppelt, Eintrag '" . $name . "' ignoriert", 0);
+					continue;
+				}
+				$presets[$slot] = ['slot' => $slot, 'name' => $name];
+			}
+			ksort($presets);
+			return array_values($presets);
+		}
+
+		private function ptzPresentation(array $presets): array
+		{
+			$options = [];
+			foreach ($presets as $preset) {
+				$options[] = ['Value' => (string)$preset['slot'], 'Caption' => (string)$preset['name'], 'IconValue' => '', 'IconActive' => false, 'Color' => -1];
+			}
+			return [
+				'PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION,
+				'ICON'         => 'camera-cctv',
+				'OPTIONS'      => json_encode($options)
+			];
+		}
+
+		private function ptzApplyPresets(array $presets): void
+		{
+			$this->WriteAttributeString('ptzPresetOptions', json_encode($presets));
+			$this->MaintainVariable('Preset', $this->Translate('Preset'), VARIABLETYPE_STRING, $this->ptzPresentation($presets), self::PRESET_POSITION, true);
+			$this->MaintainAction('Preset', true);
+			// Markierung fehlender Slots nur behalten, solange der Slot noch in der Liste steht
+			$slots = array_column($presets, 'slot');
+			$missing = array_values(array_filter($this->ptzMissingSlots(), fn ($s) => in_array($s, $slots, true)));
+			$this->WriteAttributeString('ptzMissingSlots', json_encode($missing));
+			$this->TileUpdate(['presets' => $presets, 'presetsMissing' => $missing]);
+		}
+
+		/**
+		 * Liest die Preset-Namen neu: bei aktivierter inoffizieller API vom Controller, sonst
+		 * aus der manuellen Liste. Schlaegt der Abruf fehl, bleibt die bisherige Liste stehen.
+		 */
+		private function ptzRefreshPresets(): void
+		{
+			if (!$this->ptzEnabled()) {
+				return;
+			}
+			if ($this->privApiAvailable()) {
+				$ret = $this->Send('privApi_getPtzPresets', '');
+				if (!is_array($ret)) {
+					$this->SendDebug("UnifiPDevice", "PTZ-Presets: Abruf ueber die inoffizielle API fehlgeschlagen, bisherige Liste bleibt", 0);
+					return;
+				}
+				$rows = $ret;
+				$positions = [];
+				foreach ($rows as $row) {
+					if (is_array($row) && isset($row['slot']) && is_array($row['ptz'] ?? null)) {
+						$positions[(string)(int)$row['slot']] = $row['ptz'];
+					}
+				}
+				$this->WriteAttributeString('ptzPresetPositions', json_encode($positions));
+				// Home (Slot -1) gibt es laut Integration API immer, die inoffizielle Liste
+				// fuehrt es aber nicht; ohne Namen wird es in ptzNormalizePresets zu "Home"
+				if (!in_array(-1, array_map('intval', array_column($rows, 'slot')), true)) {
+					$rows[] = ['slot' => -1, 'name' => ''];
+				}
+			} else {
+				$this->WriteAttributeString('ptzPresetPositions', '{}');
+				$rows = json_decode($this->ReadPropertyString('ptzPresetList'), true);
+				if (!is_array($rows)) {
+					$rows = [];
+				}
+			}
+			$this->ptzApplyPresets($this->ptzNormalizePresets($rows));
+		}
+
+		/*
+		 * Patrol: faehrt die ausgewaehlten Presets in Listenreihenfolge ab und verweilt an jedem.
+		 * Symcon-Module duerfen nicht blockieren, daher treibt der Timer PatrolTick eine
+		 * Zustandsmaschine an: goto -> dwell -> (hold_activity | hold_manual) -> goto.
+		 * Bewegung, Smart Detection, Auto-Tracking und manuelle Steuerung erkennt sie ueber die
+		 * inoffizielle API (die Integration API liefert weder Bewegung noch Position); ohne sie
+		 * faehrt die Patrol die Presets nur ab. Strategien nach unifi-ptz-better-patrol.
+		 */
+
+		public function MessageSink(int $TimeStamp, int $SenderID, int $Message, array $Data): void
+		{
+			// Die Variable PatrolActive bleibt an: nach dem Neustart laeuft die Patrol weiter
+			if ($Message === IPS_KERNELSHUTDOWN && $this->ReadAttributeBoolean('patrolTrackingSet')) {
+				$this->SetTimerInterval('PatrolTick', 0);
+				$this->patrolDisableTracking();
+			}
+		}
+
+		public function SetPatrolActive(bool $Active): bool
+		{
+			return $this->patrolSetActive($Active) === '';
+		}
+
+		private function patrolConfigured(): bool
+		{
+			return $this->ptzEnabled() && $this->ReadPropertyBoolean('patrolEnabled');
+		}
+
+		private function patrolLoad(): array
+		{
+			$st = json_decode($this->GetBuffer('Patrol'), true);
+			return is_array($st) ? $st : ['phase' => 'off'];
+		}
+
+		private function patrolSave(array $st): void
+		{
+			$this->SetBuffer('Patrol', json_encode($st));
+		}
+
+		private function patrolRunning(): bool
+		{
+			return ($this->patrolLoad()['phase'] ?? 'off') !== 'off';
+		}
+
+		// Patrol und manuelle Befehle duerfen den Zustand nicht gleichzeitig schreiben
+		private function patrolLock(int $timeoutMs): bool
+		{
+			return IPS_SemaphoreEnter('UnifiPatrol_' . $this->InstanceID, $timeoutMs);
+		}
+
+		private function patrolUnlock(): void
+		{
+			IPS_SemaphoreLeave('UnifiPatrol_' . $this->InstanceID);
+		}
+
+		// Schritte in Listenreihenfolge; Slots, die nicht (mehr) in der Preset-Liste stehen, entfallen
+		private function patrolSteps(): array
+		{
+			$rows = json_decode($this->ReadPropertyString('patrolPresets'), true);
+			$names = array_column($this->ptzStoredPresets(), 'name', 'slot');
+			$default = max(5, $this->ReadPropertyInteger('patrolDwell'));
+			$steps = [];
+			foreach (is_array($rows) ? $rows : [] as $row) {
+				if (!is_array($row) || !isset($row['slot']) || !is_numeric($row['slot'])) {
+					continue;
+				}
+				$slot = (int)$row['slot'];
+				if (!array_key_exists($slot, $names)) {
+					continue;
+				}
+				$dwell = (int)($row['dwell'] ?? 0);
+				$steps[] = ['slot' => $slot, 'name' => (string)$names[$slot], 'dwell' => $dwell > 0 ? max(5, $dwell) : $default];
+			}
+			return $steps;
+		}
+
+		private function patrolStatePresentation(): array
+		{
+			$options = [];
+			foreach ($this->patrolStateLabels() as $value => $caption) {
+				$options[] = ['Value' => $value, 'Caption' => $this->Translate($caption), 'IconValue' => '', 'IconActive' => false, 'Color' => -1];
+			}
+			return ['PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION, 'ICON' => 'route', 'OPTIONS' => json_encode($options)];
+		}
+
+		private function patrolStateLabels(): array
+		{
+			return [
+				'off'           => 'Off',
+				'moving'        => 'Moving',
+				'dwell'         => 'Dwelling',
+				'hold_motion'   => 'Paused: motion',
+				'hold_tracking' => 'Paused: smart detection',
+				'hold_manual'   => 'Paused: manual control',
+				'waiting'       => 'Waiting for camera'
+			];
+		}
+
+		private function patrolTileState(?string $state = null): ?array
+		{
+			if (!$this->patrolConfigured()) {
+				return null;
+			}
+			if ($state === null) {
+				$state = @$this->GetIDForIdent('PatrolState') !== false ? (string)$this->GetValue('PatrolState') : 'off';
+			}
+			return [
+				'active' => @$this->GetIDForIdent('PatrolActive') !== false && (bool)$this->GetValue('PatrolActive'),
+				'state'  => $state !== '' ? $state : 'off'
+			];
+		}
+
+		private function patrolSetState(string $state): void
+		{
+			if (@$this->GetIDForIdent('PatrolState') !== false && $this->GetValue('PatrolState') !== $state) {
+				$this->SetValue('PatrolState', $state);
+			}
+			$this->TileUpdate(['patrol' => $this->patrolTileState($state)]);
+		}
+
+		// Zustand nur bei einem Wechsel melden: die Patrol fragt alle paar Sekunden ab
+		private function patrolShow(array &$st, string $state): void
+		{
+			if (($st['shown'] ?? '') !== $state) {
+				$st['shown'] = $state;
+				$this->patrolSetState($state);
+			}
+		}
+
+		private function patrolApplyChanges(): void
+		{
+			$on = $this->patrolConfigured();
+			if ((!$on || !$this->ReadPropertyBoolean('Active')) && $this->patrolRunning()) {
+				$this->patrolStop('');
+			}
+			if ($on) {
+				// Beim Herunterfahren Auto-Tracking abschalten, sonst trackt die Kamera ohne Aufsicht
+				$this->RegisterMessage(0, IPS_KERNELSHUTDOWN);
+			} elseif (in_array(IPS_KERNELSHUTDOWN, $this->GetMessageList()[0] ?? [], true)) {
+				$this->UnregisterMessage(0, IPS_KERNELSHUTDOWN);
+			}
+			$this->MaintainVariable('PatrolActive', $this->Translate('Patrol'), VARIABLETYPE_BOOLEAN, ['PRESENTATION' => VARIABLE_PRESENTATION_SWITCH, 'ICON' => 'route'], self::PATROL_POSITION, $on);
+			$this->MaintainVariable('PatrolState', $this->Translate('Patrol state'), VARIABLETYPE_STRING, $this->patrolStatePresentation(), self::PATROL_POSITION + 1, $on);
+			if (!$on) {
+				$this->SetTimerInterval('PatrolTick', 0);
+				return;
+			}
+			$this->MaintainAction('PatrolActive', true);
+			// Laeuft die Patrol (oder lief sie vor einem Neustart von IP-Symcon - der Buffer ist
+			// dann leer), startet sie mit der aktuellen Konfiguration neu
+			if ((bool)$this->GetValue('PatrolActive') && $this->ReadPropertyBoolean('Active')) {
+				$error = $this->patrolStart();
+				if ($error !== '') {
+					$this->LogMessage($error, KL_WARNING);
+				}
+			} else {
+				$this->patrolSetState('off');
+			}
+		}
+
+		private function patrolSetActive(bool $active): string
+		{
+			if (!$active) {
+				$this->patrolStop('');
+				return '';
+			}
+			return $this->patrolStart();
+		}
+
+		private function patrolStart(): string
+		{
+			if (!$this->patrolConfigured() || !$this->ReadPropertyBoolean('Active')) {
+				return $this->Translate('Patrol is not enabled for this instance.');
+			}
+			if (count($this->patrolSteps()) < 2) {
+				$this->patrolStop('');
+				return $this->Translate('Patrol needs at least two presets from the preset list.');
+			}
+			if (!$this->patrolLock(15000)) {
+				return $this->Translate('Patrol is busy, please try again.');
+			}
+			try {
+				$smart = $this->privApiAvailable();
+				$st = ['phase' => 'goto', 'idx' => 0, 'smart' => $smart, 'tracking' => false, 'gotoTs' => 0, 'settle' => 0, 'fails' => 0];
+				if ($smart && $this->ReadPropertyBoolean('patrolAutoTracking')) {
+					// Dynamisches Auto-Tracking: einmal beim Start einschalten, nicht je Preset
+					$types = $this->ReadPropertyString('patrolAutoTrackingTypes') === 'person,vehicle' ? ['person', 'vehicle'] : ['person'];
+					if ($this->Send('privApi_setAutoTracking', json_encode(['types' => $types])) === true) {
+						$this->WriteAttributeBoolean('patrolTrackingSet', true);
+						$st['tracking'] = true;
+					} else {
+						$this->LogMessage($this->Translate('Patrol: auto-tracking could not be enabled.'), KL_WARNING);
+					}
+				} elseif ($this->ReadAttributeBoolean('patrolTrackingSet')) {
+					$this->patrolDisableTracking();
+				}
+				$this->patrolSave($st);
+				$this->SetValue('PatrolActive', true);
+			} finally {
+				$this->patrolUnlock();
+			}
+			$this->patrolTick();
+			return '';
+		}
+
+		private function patrolStop(string $reason): void
+		{
+			$locked = $this->patrolLock(15000);
+			try {
+				$this->patrolHalt($reason);
+			} finally {
+				if ($locked) {
+					$this->patrolUnlock();
+				}
+			}
+		}
+
+		private function patrolHalt(string $reason): void
+		{
+			$wasRunning = $this->patrolRunning();
+			$this->SetTimerInterval('PatrolTick', 0);
+			$this->patrolSave(['phase' => 'off']);
+			if ($this->ReadAttributeBoolean('patrolTrackingSet')) {
+				$this->patrolDisableTracking();
+			}
+			if ($wasRunning && $this->ReadPropertyBoolean('patrolHomeOnStop') && $this->ptzEnabled()) {
+				$this->Send('ptzGoto', '-1');
+			}
+			if (@$this->GetIDForIdent('PatrolActive') !== false) {
+				$this->SetValue('PatrolActive', false);
+			}
+			$this->patrolSetState('off');
+			if ($reason !== '') {
+				$this->LogMessage($reason, KL_WARNING);
+			}
+		}
+
+		// Bleibt das Abschalten erfolglos, bleibt das Attribut gesetzt und der naechste Start/Stopp versucht es erneut
+		private function patrolDisableTracking(): void
+		{
+			if ($this->Send('privApi_setAutoTracking', json_encode(['types' => []])) === true) {
+				$this->WriteAttributeBoolean('patrolTrackingSet', false);
+			} else {
+				$this->LogMessage($this->Translate('Patrol: auto-tracking could not be disabled.'), KL_WARNING);
+			}
+		}
+
+		// Ein Preset-Befehl aus IP-Symcon waehrend der Patrol gilt als manuelle Steuerung
+		private function patrolPauseForManualControl(): void
+		{
+			if (!$this->patrolRunning() || !$this->patrolLock(15000)) {
+				return;
+			}
+			try {
+				$st = $this->patrolLoad();
+				if (($st['phase'] ?? 'off') === 'off') {
+					return;
+				}
+				$st['phase'] = 'hold_manual';
+				$st['holdUntil'] = time() + max(10, $this->ReadPropertyInteger('patrolManualHold'));
+				$st['lastPos'] = null;
+				$this->patrolShow($st, 'hold_manual');
+				$this->patrolSave($st);
+				$this->SetTimerInterval('PatrolTick', self::PATROL_HOLD_POLL * 1000);
+			} finally {
+				$this->patrolUnlock();
+			}
+		}
+
+		private function patrolTick(): void
+		{
+			// Laeuft noch ein Tick (langsame API), faellt dieser aus - der laufende plant den naechsten
+			if (!$this->patrolLock(0)) {
+				return;
+			}
+			try {
+				$st = $this->patrolLoad();
+				if (($st['phase'] ?? 'off') === 'off' || !$this->patrolConfigured() || !$this->ReadPropertyBoolean('Active')) {
+					$this->SetTimerInterval('PatrolTick', 0);
+					return;
+				}
+				$wait = $this->patrolStep($st, time());
+				if ($st['phase'] === 'stop') {
+					$this->patrolHalt((string)($st['reason'] ?? ''));
+					return;
+				}
+				$this->patrolSave($st);
+				$this->SetTimerInterval('PatrolTick', (int)max(1000, round($wait * 1000)));
+			} finally {
+				$this->patrolUnlock();
+			}
+		}
+
+		// Fuehrt Phasenwechsel ohne Wartezeit direkt aus und liefert die Sekunden bis zum naechsten Tick
+		private function patrolStep(array &$st, int $now): float
+		{
+			for ($i = 0; $i < 5; $i++) {
+				switch ($st['phase']) {
+					case 'goto':
+						$wait = $this->patrolGoto($st, $now);
+						break;
+					case 'dwell':
+						$wait = $this->patrolDwell($st, $now);
+						break;
+					case 'hold_activity':
+						$wait = $this->patrolHoldActivity($st, $now);
+						break;
+					case 'hold_manual':
+						$wait = $this->patrolHoldManual($st, $now);
+						break;
+					default:
+						$st['phase'] = 'stop';
+						return 0.0;
+				}
+				if ($wait !== null) {
+					return $wait;
+				}
+			}
+			return 1.0;
+		}
+
+		private function patrolNext(array &$st): void
+		{
+			$st['idx'] = (int)$st['idx'] + 1;
+			$st['phase'] = 'goto';
+		}
+
+		private function patrolGoto(array &$st, int $now): ?float
+		{
+			$steps = $this->patrolSteps();
+			$count = count($steps);
+			if ($count < 2) {
+				$st['phase'] = 'stop';
+				$st['reason'] = $this->Translate('Patrol stopped: it needs at least two presets from the preset list.');
+				return 0.0;
+			}
+			for ($try = 0; $try < $count; $try++) {
+				$st['idx'] = (int)$st['idx'] % $count;
+				$step = $steps[$st['idx']];
+				$ret = $this->Send('ptzGoto', (string)$step['slot']);
+				if (is_array($ret) && ($ret['ok'] ?? false) === true) {
+					$dwell = $step['dwell'];
+					$positions = json_decode($this->ReadAttributeString('ptzPresetPositions'), true);
+					$expected = is_array($positions) && is_array($positions[(string)$step['slot']] ?? null) ? $positions[(string)$step['slot']] : null;
+					$st = array_merge($st, [
+						'phase'    => 'dwell',
+						'slot'     => $step['slot'],
+						'gotoTs'   => $now,
+						'dwellEnd' => $now + $dwell,
+						// Einschwingzeit hoechstens die halbe Verweildauer, damit Erkennungsfenster bleiben
+						'settle'   => min(max(1, $this->ReadPropertyInteger('patrolSettle')), max(1, intdiv($dwell, 2))),
+						'poll'     => min(5, max(2, intdiv($dwell, 3))),
+						// Ohne Preset-Position (Home, manuelle Liste) dient die erste Lesung als Referenz
+						'expected' => $expected,
+						'baseline' => $expected === null,
+						'acquired' => false,
+						'streak'   => 0,
+						'drift'    => 0,
+						'fails'    => 0
+					]);
+					$this->SetValue('Preset', (string)$step['slot']);
+					if (in_array($step['slot'], $this->ptzMissingSlots(), true)) {
+						$this->ptzMarkMissing($step['slot'], false);
+					}
+					$this->patrolShow($st, 'moving');
+					return (float)$st['settle'];
+				}
+				if (is_array($ret) && ($ret['reason'] ?? '') === 'preset_not_found') {
+					$this->LogMessage(sprintf($this->Translate('Patrol: preset "%s" (slot %d) does not exist on the camera and is skipped.'), $step['name'], $step['slot']), KL_WARNING);
+					$this->ptzMarkMissing($step['slot'], true);
+					$st['idx']++;
+					continue;
+				}
+				$st['fails'] = (int)($st['fails'] ?? 0) + 1;
+				if ($st['fails'] === 1) {
+					$this->LogMessage(sprintf($this->Translate('Patrol: moving to preset "%s" (slot %d) failed, retrying.'), $step['name'], $step['slot']), KL_WARNING);
+				}
+				$this->patrolShow($st, 'waiting');
+				return (float)min(120, 5 * (2 ** min(5, $st['fails'])));
+			}
+			$st['phase'] = 'stop';
+			$st['reason'] = $this->Translate('Patrol stopped: none of the patrol presets exist on the camera.');
+			return 0.0;
+		}
+
+		private function patrolDwell(array &$st, int $now): ?float
+		{
+			$settleEnd = (int)$st['gotoTs'] + (int)$st['settle'];
+			if ($now < $settleEnd) {
+				return (float)($settleEnd - $now);
+			}
+			$motionAware = !empty($st['smart']) && $this->ReadPropertyBoolean('patrolMotionAware');
+			// Ein trackendes Kamerabild soll vom Preset abweichen: dann keine Positionspruefung
+			$needPosition = !empty($st['smart']) && empty($st['tracking']) && $this->ReadPropertyBoolean('patrolManualDetect')
+				&& ($st['expected'] !== null || !empty($st['baseline']));
+			if ($motionAware || $needPosition) {
+				$obs = $this->patrolObserve($needPosition);
+				if ($motionAware) {
+					$activity = $this->patrolActivity($obs, $st, $now);
+					if ($activity !== '') {
+						$st['phase'] = 'hold_activity';
+						$st['holdStart'] = $now;
+						$st['lastPoll'] = $now;
+						$st['motionSec'] = 0;
+						$this->patrolShow($st, $this->patrolHoldLabel($activity));
+						return (float)self::PATROL_HOLD_POLL;
+					}
+				}
+				if ($needPosition && is_array($obs['position'] ?? null) && $this->patrolCheckManual($st, $obs['position'], $now)) {
+					return (float)self::PATROL_HOLD_POLL;
+				}
+			}
+			$this->patrolShow($st, 'dwell');
+			if ($now >= (int)$st['dwellEnd']) {
+				$this->patrolNext($st);
+				return null;
+			}
+			return (float)min((int)$st['poll'], (int)$st['dwellEnd'] - $now);
+		}
+
+		/**
+		 * Erkennt Steuerung von aussen (Protect-App) an der Abweichung vom Preset. Erst nach zwei
+		 * Lesungen am Ziel gilt es als erreicht, erst zwei Abweichungen in Folge loesen die Pause
+		 * aus. Steht die Kamera auf ihrer HomeView, ist Protect nach einer Tracking-Sitzung selbst
+		 * dorthin gefahren - das ist keine manuelle Steuerung.
+		 */
+		private function patrolCheckManual(array &$st, array $pos, int $now): bool
+		{
+			if ($st['expected'] === null) {
+				$st['expected'] = $pos;
+				$st['baseline'] = false;
+				$st['acquired'] = true;
+				return false;
+			}
+			$drift = $this->patrolDrift($pos, $st['expected']);
+			if (empty($st['acquired'])) {
+				$st['streak'] = $drift ? 0 : (int)$st['streak'] + 1;
+				if ($st['streak'] >= 2) {
+					$st['acquired'] = true;
+				}
+				return false;
+			}
+			if (!$drift) {
+				$st['drift'] = 0;
+				return false;
+			}
+			$home = $this->Send('privApi_getPtzHome', '');
+			if (is_array($home) && !$this->patrolDrift($pos, $home)) {
+				$this->SendDebug("UnifiPDevice", "Patrol: Kamera steht auf der HomeView - keine manuelle Steuerung", 0);
+				$st['expected'] = null;
+				$st['baseline'] = false;
+				return false;
+			}
+			$st['drift'] = (int)$st['drift'] + 1;
+			if ($st['drift'] < 2) {
+				return false;
+			}
+			$this->SendDebug("UnifiPDevice", "Patrol: manuelle Steuerung erkannt (" . json_encode($pos) . " statt " . json_encode($st['expected']) . ")", 0);
+			$st['phase'] = 'hold_manual';
+			$st['holdUntil'] = $now + max(10, $this->ReadPropertyInteger('patrolManualHold'));
+			$st['lastPos'] = $pos;
+			$this->patrolShow($st, 'hold_manual');
+			return true;
+		}
+
+		private function patrolHoldActivity(array &$st, int $now): ?float
+		{
+			$activity = $this->patrolActivity($this->patrolObserve(false), $st, $now);
+			$elapsed = max(0, $now - (int)($st['lastPoll'] ?? $now));
+			$st['lastPoll'] = $now;
+			if ($activity === '') {
+				// Wie better-patrol: nach der Pause zum naechsten Preset, nicht zurueck
+				$this->patrolNext($st);
+				return null;
+			}
+			$st['motionSec'] = $activity === 'smart' ? 0 : (int)($st['motionSec'] ?? 0) + $elapsed;
+			$maxMotion = $this->ReadPropertyInteger('patrolMaxMotionWait');
+			$maxSmart = $this->ReadPropertyInteger('patrolMaxSmartWait');
+			if (($activity !== 'smart' && $maxMotion > 0 && $st['motionSec'] >= $maxMotion)
+				|| ($activity === 'smart' && $maxSmart > 0 && $now - (int)$st['holdStart'] >= $maxSmart)) {
+				$this->SendDebug("UnifiPDevice", "Patrol: maximale Pausendauer erreicht, faehrt weiter", 0);
+				$this->patrolNext($st);
+				return null;
+			}
+			$this->patrolShow($st, $this->patrolHoldLabel($activity));
+			return (float)self::PATROL_HOLD_POLL;
+		}
+
+		private function patrolHoldManual(array &$st, int $now): ?float
+		{
+			if (!empty($st['smart']) && $this->ReadPropertyBoolean('patrolManualDetect')) {
+				$pos = $this->Send('privApi_getPtzPosition', '');
+				if (is_array($pos)) {
+					// Solange weiter gesteuert wird, verlaengert sich die Pause
+					if (is_array($st['lastPos'] ?? null) && $this->patrolDrift($pos, $st['lastPos'])) {
+						$st['holdUntil'] = $now + max(10, $this->ReadPropertyInteger('patrolManualHold'));
+					}
+					$st['lastPos'] = $pos;
+				}
+			}
+			if ($now >= (int)$st['holdUntil']) {
+				$this->patrolNext($st);
+				return null;
+			}
+			return (float)min(self::PATROL_HOLD_POLL, (int)$st['holdUntil'] - $now);
+		}
+
+		private function patrolHoldLabel(string $activity): string
+		{
+			return ['smart' => 'hold_tracking', 'motion' => 'hold_motion'][$activity] ?? 'waiting';
+		}
+
+		private function patrolObserve(bool $withPosition): array
+		{
+			$ret = $this->Send('privApi_getPatrolState', json_encode(['position' => $withPosition]));
+			return is_array($ret) ? $ret : ['known' => false, 'connected' => false, 'position' => null];
+		}
+
+		/**
+		 * '' = ruhig, 'smart' = Smart Detection oder Tracking, 'motion' = Bewegung,
+		 * 'unknown' = Zustand nicht lesbar oder Kamera getrennt (fail-safe: anhalten).
+		 * Die eigene Motorbewegung loest den Bewegungssensor aus, daher zaehlt Bewegung aus dem
+		 * Einschwing-Fenster nach dem letzten goto nicht.
+		 */
+		private function patrolActivity(array $obs, array $st, int $now): string
+		{
+			if (empty($obs['known']) || empty($obs['connected'])) {
+				return 'unknown';
+			}
+			if (!empty($obs['tracking']) || !empty($obs['smart'])) {
+				return 'smart';
+			}
+			$gotoMs = (int)$st['gotoTs'] * 1000;
+			$settleMs = (int)$st['settle'] * 1000;
+			$nowMs = $now * 1000;
+			if (!empty($obs['motion']) && $nowMs >= $gotoMs + $settleMs) {
+				return 'motion';
+			}
+			$last = (int)($obs['lastMotion'] ?? 0);
+			if ($last > 0 && $nowMs - $last < $this->ReadPropertyInteger('patrolMotionHold') * 1000) {
+				return ($last >= $gotoMs && $last <= $gotoMs + $settleMs) ? '' : 'motion';
+			}
+			return '';
+		}
+
+		private function patrolDrift(array $a, array $b): bool
+		{
+			return abs((int)($a['pan'] ?? 0) - (int)($b['pan'] ?? 0)) > self::DRIFT_PAN
+				|| abs((int)($a['tilt'] ?? 0) - (int)($b['tilt'] ?? 0)) > self::DRIFT_TILT
+				|| abs((int)($a['zoom'] ?? 0) - (int)($b['zoom'] ?? 0)) > self::DRIFT_ZOOM;
 		}
 
 		// Sind fuer dieses Geraet Funktionen der inoffiziellen API aktiviert?
@@ -870,6 +1660,65 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			}
 			$this->SendDebug("UnifiPDevice", "Timer: Update Snapshot", 0);
 			$this->Send('getSnapshot','');
+		}
+
+		private function patrolFormItems(bool $privApiAvailable): array
+		{
+			$presetOptions = [];
+			foreach ($this->ptzStoredPresets() as $preset) {
+				$presetOptions[] = ['caption' => $preset['name'] . ' (' . $this->Translate('Slot') . ' ' . $preset['slot'] . ')', 'value' => $preset['slot']];
+			}
+			// Bereits gesetzte Optionen bleiben abschaltbar, auch wenn die inoffizielle API fehlt
+			$smart = function (string $property) use ($privApiAvailable): bool {
+				return $privApiAvailable || $this->ReadPropertyBoolean($property);
+			};
+			$items = [];
+			$items[] = ['type' => 'Label', 'label' => $this->Translate('Drives the selected presets in list order and stays at each for its dwell time. Start and stop it with the variable "Patrol" or in the tile.')];
+			$items[] = ['type' => 'CheckBox', 'name' => 'patrolEnabled', 'caption' => $this->Translate('Patrol mode')];
+			if (empty($presetOptions)) {
+				$items[] = ['type' => 'Label', 'label' => $this->Translate('Enable PTZ-Presets and apply first, so the presets can be selected here.')];
+			}
+			$items[] = [
+				'type'        => 'List',
+				'name'        => 'patrolPresets',
+				'caption'     => $this->Translate('Patrol presets (order = list order)'),
+				'rowCount'    => 6,
+				'add'         => true,
+				'delete'      => true,
+				'changeOrder' => true,
+				'columns'     => [
+					['caption' => $this->Translate('Preset'), 'name' => 'slot', 'width' => 'auto', 'add' => $presetOptions[0]['value'] ?? 0, 'edit' => ['type' => 'Select', 'options' => $presetOptions]],
+					['caption' => $this->Translate('Dwell time (s, 0 = default)'), 'name' => 'dwell', 'width' => '220px', 'add' => 0, 'edit' => ['type' => 'NumberSpinner', 'minimum' => 0, 'suffix' => ' s']]
+				]
+			];
+			$items[] = ['type' => 'RowLayout', 'items' => [
+				['type' => 'NumberSpinner', 'name' => 'patrolDwell', 'caption' => $this->Translate('Default dwell time'), 'minimum' => 5, 'suffix' => ' s'],
+				['type' => 'NumberSpinner', 'name' => 'patrolSettle', 'caption' => $this->Translate('Settle time after moving'), 'minimum' => 1, 'suffix' => ' s']
+			]];
+			$items[] = ['type' => 'CheckBox', 'name' => 'patrolHomeOnStop', 'caption' => $this->Translate('Move to Home when the patrol stops')];
+			$items[] = ['type' => 'Label', 'bold' => true, 'label' => $this->Translate('Smart patrol (unofficial API)')];
+			$items[] = ['type' => 'Label', 'label' => $this->Translate('Motion, smart detection, auto-tracking and the camera position are only provided by the unofficial Protect API. Without it the patrol only drives the presets.')];
+			if (!$privApiAvailable) {
+				$items[] = ['type' => 'Label', 'label' => $this->Translate('Unofficial API is not enabled or not configured in the gateway.')];
+			}
+			$items[] = ['type' => 'CheckBox', 'name' => 'patrolMotionAware', 'caption' => $this->Translate('Pause on motion, smart detection and auto-tracking'), 'enabled' => $smart('patrolMotionAware')];
+			$items[] = ['type' => 'RowLayout', 'items' => [
+				['type' => 'NumberSpinner', 'name' => 'patrolMotionHold', 'caption' => $this->Translate('Motion hold'), 'minimum' => 0, 'suffix' => ' s', 'enabled' => $smart('patrolMotionAware')],
+				['type' => 'NumberSpinner', 'name' => 'patrolMaxMotionWait', 'caption' => $this->Translate('Max. pause on motion (0 = unlimited)'), 'minimum' => 0, 'suffix' => ' s', 'enabled' => $smart('patrolMotionAware')],
+				['type' => 'NumberSpinner', 'name' => 'patrolMaxSmartWait', 'caption' => $this->Translate('Max. pause on smart detection (0 = unlimited)'), 'minimum' => 0, 'suffix' => ' s', 'enabled' => $smart('patrolMotionAware')]
+			]];
+			$items[] = ['type' => 'RowLayout', 'items' => [
+				['type' => 'CheckBox', 'name' => 'patrolManualDetect', 'caption' => $this->Translate('Detect manual control (e.g. Protect app) and pause'), 'enabled' => $smart('patrolManualDetect')],
+				['type' => 'NumberSpinner', 'name' => 'patrolManualHold', 'caption' => $this->Translate('Pause after manual control'), 'minimum' => 10, 'suffix' => ' s']
+			]];
+			$items[] = ['type' => 'RowLayout', 'items' => [
+				['type' => 'CheckBox', 'name' => 'patrolAutoTracking', 'caption' => $this->Translate('Enable auto-tracking during the patrol'), 'enabled' => $smart('patrolAutoTracking')],
+				['type' => 'Select', 'name' => 'patrolAutoTrackingTypes', 'caption' => $this->Translate('Track'), 'enabled' => $smart('patrolAutoTracking'), 'options' => [
+					['caption' => $this->Translate('Persons'), 'value' => 'person'],
+					['caption' => $this->Translate('Persons and vehicles'), 'value' => 'person,vehicle']
+				]]
+			]];
+			return $items;
 		}
 
 		public function GetConfigurationForm():string{			
@@ -915,10 +1764,35 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				$arrayElements[] = array( 'type' => 'RowLayout',  'items' => $arrayOptions );
 				unset($arrayOptions);
 				$arrayElements[] = array( 'type' => 'CheckBox', 'name' => 'SnapshotDisabled', 'caption' => $this->Translate('Disable snapshot (camera does not support snapshots)') );
+				$privApiAvailable = $this->privApiAvailable();
+				// PTZ-Presets: Anfahren laeuft ueber die offizielle API und ist daher immer
+				// bedienbar; nur die Namen haengen an der inoffiziellen API
+				$ptzItems = array();
+				$ptzItems[] = array( 'type' => 'Label', 'label' => $this->Translate('Moves a PTZ camera to a saved preset. The variable holds the last preset sent, not the current position.') );
+				$ptzItems[] = array( 'type' => 'CheckBox', 'name' => 'ptzPresets', 'caption' => $this->Translate('PTZ-Presets') );
+				if ($privApiAvailable) {
+					$ptzItems[] = array( 'type' => 'Label', 'label' => $this->Translate('Preset names are read from the controller via the unofficial API. Home is always offered, empty slots are not shown.') );
+				} else {
+					$ptzItems[] = array( 'type' => 'Label', 'label' => $this->Translate('The unofficial API is not enabled in the gateway: enter the preset slots and names manually (slot -1 = Home, 0 and up = further presets).') );
+					$ptzItems[] = array(
+						'type'     => 'List',
+						'name'     => 'ptzPresetList',
+						'caption'  => $this->Translate('Presets'),
+						'rowCount' => 5,
+						'add'      => true,
+						'delete'   => true,
+						'sort'     => array( 'column' => 'slot', 'direction' => 'ascending' ),
+						'columns'  => array(
+							array( 'caption' => $this->Translate('Slot'), 'name' => 'slot', 'width' => '120px', 'add' => 0, 'edit' => array( 'type' => 'NumberSpinner', 'minimum' => -1 ) ),
+							array( 'caption' => $this->Translate('Name'), 'name' => 'name', 'width' => 'auto', 'add' => '', 'edit' => array( 'type' => 'ValidationTextBox' ) )
+						)
+					);
+				}
+				$arrayElements[] = array( 'type' => 'ExpansionPanel', 'caption' => $this->Translate('PTZ-Presets'), 'expanded' => $this->ReadPropertyBoolean('ptzPresets'), 'items' => $ptzItems );
+				$arrayElements[] = array( 'type' => 'ExpansionPanel', 'caption' => $this->Translate('Patrol'), 'expanded' => $this->ReadPropertyBoolean('patrolEnabled'), 'items' => $this->patrolFormItems($privApiAvailable) );
 				// Funktionen der inoffiziellen API: eigener Block, einzeln aktivierbar.
 				// Nur bedienbar, wenn die API im Gateway aktiviert und konfiguriert ist;
 				// bereits gesetzte Optionen bleiben abschaltbar.
-				$privApiAvailable = $this->privApiAvailable();
 				$privItems = array();
 				$privItems[] = array( 'type' => 'Label', 'label' => $this->Translate('These functions use the unofficial Protect API and require it to be enabled in the gateway (local user + password).') );
 				if (!$privApiAvailable) {
@@ -1086,6 +1960,23 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 						$this->TileUpdate($tile);
 						$this->schedulePrivApiUpdate();
 					}
+					break;
+				case 'Preset':
+					$this->SendDebug("UnifiPDevice", "Preset: goto slot " . json_encode($Value), 0);
+					$error = $this->ptzGoto((int)$Value);
+					if ($error !== '') {
+						// Ausgaben ueber echo erscheinen als Rueckmeldung in der Visualisierung
+						echo $error;
+					}
+					break;
+				case 'PatrolActive':
+					$error = $this->patrolSetActive((bool)$Value);
+					if ($error !== '') {
+						echo $error;
+					}
+					break;
+				case 'PatrolTick':
+					$this->patrolTick();
 					break;
 				case 'UpdatePrivApi':
 					$this->UpdatePrivApi();

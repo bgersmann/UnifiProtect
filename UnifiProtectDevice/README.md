@@ -46,6 +46,8 @@ ID-Anzeigen | ID als Variable anlegen
 Stream Niedrig/Mittel/Hoch | Stream in entsprechender Auflösung anlegen (Schaltet auch Stream in Unifi Protect ein/aus!!)
 Snapshot-Timer aktiv / Snapshot-Timer (s) | Snapshot der Kamera zyklisch aktualisieren
 Snapshot deaktivieren | Für Fremdkameras (z.B. ONVIF), die keinen Snapshot liefern: entfernt Snapshot-Variable, Medienobjekt und Kachel-Buttons
+Block "PTZ-Presets" | Nur Kamera: Checkbox "PTZ-Presets" legt die Variable `Preset` und die Preset-Chips in der Kachel an. Angefahren wird über die offizielle API. Die Namen kommen bei aktivierter inoffizieller API vom Controller (Home wird dabei immer ergänzt, da die Liste des Controllers es nicht enthält), sonst aus einer manuellen Liste (Slot/Name; Slot -1 = Home, ab 0 weitere Presets). Leere Slots werden nicht angezeigt
+Block "Patrol" | Nur Kamera, setzt PTZ-Presets voraus: Checkbox "Patrol-Modus", Liste der Patrol-Presets (Auswahl aus der Preset-Liste, Reihenfolge per Verschieben, Verweildauer je Preset; 0 = Standard-Verweildauer), Standard-Verweildauer, Einschwingzeit nach dem Fahren und "Beim Stoppen auf Home fahren". Mit inoffizieller API zusätzlich: Pause bei Bewegung/Smart Detection/Auto-Tracking (mit Nachlaufzeit und Obergrenzen), Erkennung manueller Steuerung mit Pausendauer und Auto-Tracking während der Patrol (Personen oder Personen und Fahrzeuge)
 Block "Inoffizielle API" | Einzeln aktivierbare Funktionen der inoffiziellen Protect-API — Kamera: Privatsphäre-Schalter und Aufzeichnungs-Modus; UP-AirQuality: die einzelnen Luftqualitätswerte. Nur bedienbar, wenn die inoffizielle API im Gateway aktiviert und konfiguriert ist
 Anzeigename der Kachel (optional) | Überschreibt nur den Titel der HTML-Kachel; Instanz und Gerät werden nicht umbenannt
 Temperatur/Luftfeuchtigkeit/… | Je nach Gerätetyp (UP-Sense, UP-AirQuality): Messwert-Variablen per Checkbox aktivieren
@@ -68,6 +70,9 @@ Die Statusvariablen/Kategorien werden automatisch angelegt. Das Löschen einzeln
 | Air Quality Index / Vape Index / TVOC / VOC / CO2 / PM1.0 / PM2.5 / PM4.0 / PM10 / NOX | Integer/Float | Luftqualitätswerte des UP-AirQuality. Die Integration API liefert sie derzeit nicht — zum Auslesen die Option "Inoffizielle API nutzen" aktivieren |
 | Privacy      | Boolean  | Privatsphäre-Modus der Kamera (inoffizielle API): legt eine bildfüllende Privacy-Zone an, schaltet das Mikrofon stumm und die Aufzeichnung ab; beim Ausschalten werden die vorherigen Werte wiederhergestellt |
 | RecordingMode | String  | Aufzeichnungs-Modus der Kamera (inoffizielle API): Adaptiv/Immer/Nie/Zeitplan/nur Ereignisse |
+| Preset       | String   | PTZ-Preset anfahren (Wert = Slot, Anzeige = Name). Die Variable ist ein Befehl: sie zeigt das zuletzt erfolgreich gesendete Preset, nicht die aktuelle Position — die API meldet die Position nicht |
+| Patrol       | Boolean  | Patrol starten/stoppen. Bleibt über einen Neustart von IP-Symcon erhalten; die Patrol läuft danach weiter |
+| Patrol state | String   | Zustand der Patrol: Aus, Fährt, Verweilt, Pause (Bewegung / Smart Detection / manuelle Steuerung), Warte auf Kamera |
 
 #### Profile
 
@@ -79,7 +84,7 @@ keine vorhanden
 - Steuerung von Geräten und Anzeige von Ereignissen
 - Visualisierung von Status und Sensorwerten
 - Eigene HTML-Kachel für die Kachel-Visualisierung (ab IP-Symcon 8.2), je nach Gerätetyp:
-  - Kamera: Verbindungsstatus, Mikrofon, LCD-Nachricht, Snapshot erstellen sowie Buttons zum Öffnen von Stream und Snapshot (Öffnen-Buttons ab Symcon 8.2-Visualisierung); mit aktivierter inoffizieller API zusätzlich Privatsphäre-Schalter und Aufzeichnungs-Modus-Auswahl
+  - Kamera: Verbindungsstatus, Mikrofon, LCD-Nachricht, Snapshot erstellen sowie Buttons zum Öffnen von Stream und Snapshot (Öffnen-Buttons ab Symcon 8.2-Visualisierung); mit aktivierter inoffizieller API zusätzlich Privatsphäre-Schalter und Aufzeichnungs-Modus-Auswahl; mit aktivierten PTZ-Presets ein Chip je Preset zum Anfahren (ohne Markierung des aktiven Presets); mit aktivierter Patrol ein Schalter mit dem aktuellen Patrol-Zustand
   - Speaker: Status, Lautstärken, Modus
   - UP-Sense: Temperatur, Luftfeuchte, Beleuchtung, Batterie
   - UP-AirQuality: Luftqualitätsindex, CO2, Feinstaub und weitere Messwerte
@@ -92,6 +97,23 @@ Fordert die aktuellen Gerätedaten vom Controller an und aktualisiert Variablen 
 
 `void UNIFIPDV_updateSnapshot(integer $InstanzID);`
 Erstellt einen neuen Snapshot der Kamera (nur Gerätetyp Kamera).
+
+`bool UNIFIPDV_GotoPreset(integer $InstanzID, integer $Slot);`
+Fährt die Kamera auf ein PTZ-Preset (-1 = Home). Nur für Slots aus der aktuellen Preset-Liste; liefert `true`, wenn der Controller den Befehl angenommen hat. Setzt danach die Variable `Preset`.
+Ist der Slot auf der Kamera nicht belegt, liefert die Funktion `false` und schreibt eine Warnung ins Meldungsfenster. Die Kachel markiert das Preset gelb. Bei aktivierter inoffizieller API wird die Preset-Liste sofort neu gelesen, sonst muss das Preset in UniFi Protect gespeichert oder aus der manuellen Liste entfernt werden. Beim Schalten über Variable oder Kachel erscheint die Meldung zusätzlich in der Visualisierung.
+
+`bool UNIFIPDV_SetPatrolActive(integer $InstanzID, boolean $Active);`
+Startet oder stoppt die Patrol (wie die Variable `Patrol`). Liefert `false`, wenn die Patrol nicht gestartet werden kann, z. B. weil weniger als zwei Patrol-Presets in der Preset-Liste stehen. Die Ursache steht im Meldungsfenster bzw. erscheint beim Schalten in der Visualisierung.
+
+#### Patrol
+
+Die Patrol fährt die ausgewählten Presets in Listenreihenfolge ab und verweilt an jedem für seine Verweildauer. Die Strategien folgen [unifi-ptz-better-patrol](https://github.com/iceteaSA/unifi-ptz-better-patrol). Angefahren wird über die offizielle API; alles Weitere braucht die inoffizielle API, weil nur sie Bewegung, Smart Detection, Tracking und die Kameraposition liefert:
+
+- **Bewegungspause:** Während der Verweildauer fragt die Instanz alle 2–5 Sekunden ab (ein Drittel der Verweildauer). Bei Bewegung, Smart Detection oder Auto-Tracking pausiert die Patrol und fährt danach zum nächsten Preset. Bewegung aus der Einschwingzeit nach dem Fahren zählt nicht, weil der eigene Motor den Bewegungssensor auslöst. Reine Bewegung hält höchstens "Max. Pause bei Bewegung", Smart Detection/Tracking höchstens "Max. Pause bei Smart Detection". Ist der Kamerazustand nicht lesbar oder die Kamera getrennt, hält die Patrol an; das zählt zur Obergrenze für Bewegung.
+- **Manuelle Steuerung:** Die Live-Position wird mit der Preset-Position verglichen (Schwellen: Pan 200, Tilt 200, Zoom 30 Motorschritte). Erst nach zwei Lesungen am Ziel gilt das Preset als erreicht, erst zwei Abweichungen in Folge lösen die Pause aus. Solange weiter gesteuert wird, verlängert sich die Pause. Steht die Kamera auf ihrer HomeView, ist Protect nach einer Tracking-Sitzung selbst dorthin gefahren; das zählt nicht als manuelle Steuerung. Ein Preset-Befehl aus IP-Symcon (Variable, Kachel, `UNIFIPDV_GotoPreset`) pausiert die Patrol ebenfalls.
+- **Auto-Tracking:** Optional schaltet die Patrol Auto-Tracking einmal beim Start ein und beim Stoppen, beim Deaktivieren der Instanz und beim Herunterfahren von IP-Symcon wieder aus. Während Auto-Tracking an ist, entfällt die Positionsprüfung (eine trackende Kamera weicht absichtlich vom Preset ab); die Patrol pausiert, solange getrackt wird, und fährt danach zum nächsten Preset.
+- Ein Preset, das auf der Kamera nicht existiert, wird übersprungen und in der Kachel markiert. Schlägt das Anfahren aus anderen Gründen fehl, versucht es die Patrol mit wachsendem Abstand (bis 120 s) erneut.
+- Zeitpläne bildet man in IP-Symcon ab, z. B. mit einem Wochenplan, der die Variable `Patrol` schaltet.
 
 `void UNIFIPDV_Send(integer $InstanzID, string $Api, string $Param1);`
 Interne Sende-Funktion zum Gateway (z.B. `getStreams`, `getSnapshot`); wird von den Formular-Buttons verwendet.

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Patrol-Modus für PTZ-Kameras:** Neuer Block "Patrol" in der Kamera-Instanz: Presets auswählen, Reihenfolge festlegen, Verweildauer je Preset. Gestartet und gestoppt wird über die neue Variable `Patrol`, die Kachel oder `UNIFIPDV_SetPatrolActive`; die Variable `Patrol state` zeigt den Zustand. Mit inoffizieller API nach dem Vorbild von [unifi-ptz-better-patrol](https://github.com/iceteaSA/unifi-ptz-better-patrol): Pause bei Bewegung, Smart Detection und Auto-Tracking (motorbedingte Bewegung nach dem Fahren wird ignoriert), Erkennung manueller Steuerung über die Kameraposition inklusive HomeView-Rückkehr, adaptive Abfrage während der Verweildauer und optional Auto-Tracking, das einmal beim Start eingeschaltet und beim Stoppen und Herunterfahren wieder ausgeschaltet wird.
+- **PTZ-Presets für Kameras:** Neue Checkbox "PTZ-Presets" in der Kamera-Instanz. Die String-Variable `Preset`, die Kachel-Chips und `UNIFIPDV_GotoPreset` fahren ein gespeichertes Preset an (offizielle API, `ptz/goto/{slot}`, Slot -1 = Home). Die Preset-Namen liest das Modul bei aktivierter inoffizieller API vom Controller, sonst aus einer manuellen Slot/Name-Liste. Leere Slots werden ausgeblendet. Die Liste wird beim Übernehmen und beim stündlichen Abgleich aktualisiert. Die Variable ist ein Befehl und zeigt nicht die aktuelle Position, da die API diese nicht meldet.
+- **Home bei inoffizieller API:** Die Preset-Liste der inoffiziellen API enthält Home (Slot -1) nicht. Das Modul ergänzt es jetzt immer, da es laut Integration API auf jeder PTZ-Kamera existiert.
+- **Fehlende Presets:** Meldet die Kamera einen Slot als nicht belegt (`NOT_FOUND`, entity `preset`), schreibt das Modul eine Warnung mit Preset-Name und Slot ins Meldungsfenster, gibt sie in der Visualisierung aus und markiert den Chip in der Kachel gelb. Bei aktivierter inoffizieller API wird die Preset-Liste sofort neu gelesen. Andere Fehler nennen HTTP-Code und Fehlertext des Controllers. Der Gateway-Status bleibt davon unberührt.
+
 ## Version 2.4 (2026-12-03)
 
 - **Alarmprofile mit Protect 7.4:** Ab Protect 7.4 (mit UniFi OS 6.1) läuft die Alarmverwaltung über den globalen Alarm-Manager ("Automations" / "Alarm Security"), die bisherigen Endpunkte liefern dort keine Profile mehr. **UnifiProtectAlarmProfiles** unterstützt jetzt beide Betriebsarten und erkennt sie automatisch am NVR-Flag `useExternalAlarmManager`.
