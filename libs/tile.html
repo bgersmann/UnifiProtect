@@ -99,6 +99,7 @@
     .chip.on { background: var(--accent-color); color: var(--on-accent); }
     .chip.warn { background: var(--warn); color: #1a1400; }
     button.chip { cursor: pointer; }
+    .chip.busy { opacity: .6; }
 
     .btn { border: 0; border-radius: 8px; padding: .5em .8em; font: inherit; font-size: .85em; background: var(--track); color: var(--content-color); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: .5em; min-width: 0; }
     .btnrow { display: flex; gap: 6px; flex: none; min-width: 0; }
@@ -220,6 +221,22 @@
                 const recModes = ['adaptive', 'always', 'never', 'schedule', 'detections'];
                 body += `<div data-p="3"><div class="seclbl">${E(T('Recording mode'))}</div>
                     <div class="chips">${recModes.map((m) => `<button class="chip ${m === d.recordingMode ? 'on' : ''}" data-recmode="${E(m)}">${E(T(m))}</button>`).join('')}</div></div>`;
+            }
+            // Patrol: Schalter und Zustand der Rundfahrt
+            if (d.patrol && typeof d.patrol === 'object') {
+                const patrolLabels = { off: 'Off', moving: 'Moving', dwell: 'Dwelling', hold_motion: 'Paused: motion', hold_tracking: 'Paused: smart detection', hold_manual: 'Paused: manual control', waiting: 'Waiting for camera' };
+                const paused = String(d.patrol.state || '').startsWith('hold') || d.patrol.state === 'waiting';
+                body += `<div class="privrow" data-p="2"><span>${E(T('Patrol'))} <small class="${paused ? 'txtwarn' : 'sub'}">${E(T(patrolLabels[d.patrol.state] || d.patrol.state || 'Off'))}</small></span>
+                    <button class="toggle sm" role="switch" aria-checked="${d.patrol.active === true}" aria-label="${E(T('Patrol'))}" data-patrol></button></div>`;
+            }
+            // PTZ-Presets sind Befehle: die API meldet keine aktive Position, daher kein "on"-Chip.
+            // Slots, die die Kamera als nicht vorhanden gemeldet hat, erscheinen als Warnung.
+            if (Array.isArray(d.presets) && d.presets.length) {
+                const missing = Array.isArray(d.presetsMissing) ? d.presetsMissing : [];
+                body += `<div data-p="4"><div class="seclbl">${E(T('PTZ-Presets'))}</div>
+                    <div class="chips">${d.presets.map((p) => missing.includes(p.slot)
+                        ? `<button class="chip warn" data-preset="${E(p.slot)}" title="${E(T('Preset not found on the camera'))}">${icon('triangle-exclamation')} ${E(p.name)}</button>`
+                        : `<button class="chip" data-preset="${E(p.slot)}">${E(p.name)}</button>`).join('')}</div></div>`;
             }
             // Spruenge zu Stream/Schnappschuss nur, wenn die Visualisierung openObject kann (ab Symcon 8.2)
             const canOpen = typeof openObject === 'function';
@@ -475,10 +492,26 @@
             requestAction('Privacy', !enabled);
             return;
         }
+        const patrolToggle = event.target.closest('[data-patrol]');
+        if (patrolToggle) {
+            const on = patrolToggle.getAttribute('aria-checked') === 'true';
+            patrolToggle.setAttribute('aria-checked', String(!on));
+            requestAction('PatrolActive', !on);
+            return;
+        }
         const recChip = event.target.closest('[data-recmode]');
         if (recChip) {
             box.querySelectorAll('[data-recmode]').forEach((c) => c.classList.toggle('on', c === recChip));
             requestAction('RecordingMode', recChip.dataset.recmode);
+            return;
+        }
+        const presetChip = event.target.closest('[data-preset]');
+        if (presetChip) {
+            if (!presetChip.classList.contains('busy')) {
+                presetChip.classList.add('busy');
+                requestAction('Preset', presetChip.dataset.preset);
+                setTimeout(() => presetChip.classList.remove('busy'), 1500);
+            }
             return;
         }
         const profileToggle = event.target.closest('[data-profarm]');
