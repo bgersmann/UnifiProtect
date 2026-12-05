@@ -3,6 +3,8 @@
 ## Unveröffentlicht
 
 - **PTZ-Presets für Kameras:** Neue Checkbox "PTZ-Presets" in der Kamera-Instanz. Die String-Variable `Preset`, die Kachel-Chips und `UNIFIPDV_GotoPreset` fahren ein gespeichertes Preset an (offizielle API, `ptz/goto/{slot}`, Slot -1 = Home). Die Preset-Namen liest das Modul bei aktivierter inoffizieller API vom Controller, sonst aus einer manuellen Slot/Name-Liste. Leere Slots werden ausgeblendet. Die Liste wird beim Übernehmen und beim stündlichen Abgleich aktualisiert. Die Variable ist ein Befehl und zeigt nicht die aktuelle Position, da die API diese nicht meldet.
+- **Home bei inoffizieller API:** Die Preset-Liste der inoffiziellen API enthält Home (Slot -1) nicht. Das Modul ergänzt es jetzt immer, da es laut Integration API auf jeder PTZ-Kamera existiert.
+- **Fehlende Presets:** Meldet die Kamera einen Slot als nicht belegt (`NOT_FOUND`, entity `preset`), schreibt das Modul eine Warnung mit Preset-Name und Slot ins Meldungsfenster, gibt sie in der Visualisierung aus und markiert den Chip in der Kachel gelb. Bei aktivierter inoffizieller API wird die Preset-Liste sofort neu gelesen. Andere Fehler nennen HTTP-Code und Fehlertext des Controllers. Der Gateway-Status bleibt davon unberührt.
 
 ## Version 2.4 (2026-12-03)
 

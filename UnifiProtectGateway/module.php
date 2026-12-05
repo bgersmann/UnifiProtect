@@ -626,16 +626,16 @@ declare(strict_types=1);
 		/**
 		 * POST ohne Body fuer Endpunkte, die mit 204 und leerem Body antworten (PTZ goto).
 		 * getApiDataPost wertet einen leeren Body als JSON-Fehler und eignet sich dafuer nicht.
-		 * Fehler einer einzelnen Kamera (z.B. 404 bei Kameras ohne PTZ) setzen bewusst nicht
-		 * den Status des Gateways.
+		 * Liefert HTTP-Code (0 = keine Antwort) und Body. Fehler einer einzelnen Kamera
+		 * (z.B. 404 bei fehlendem Preset) setzen bewusst nicht den Status des Gateways.
 		 */
-		private function postApiNoContent(string $endpoint): bool {
+		private function postApiNoContent(string $endpoint): array {
 			$maxRetries = 2;
 			$retry = 0;
 			do {
 				if (!IPS_SemaphoreEnter("UnifiProtectAPI", 500)) {
 					$this->SendDebug("UnifiPGW", "Semaphore Timeout - Request abgebrochen", 0);
-					return false;
+					return ['code' => 0, 'body' => ''];
 				}
 				try {
 					$starttime = microtime(true);
@@ -670,7 +670,7 @@ declare(strict_types=1);
 
 					if ($RawData === false) {
 						$this->SendDebug("UnifiPGW", "Curl error: " . $curl_error, 0);
-						return false;
+						return ['code' => 0, 'body' => ''];
 					}
 
 					if ($httpCode === 429) {
@@ -686,24 +686,45 @@ declare(strict_types=1);
 					if ($elapsed < 0.05) {
 						usleep((int)((0.05 - $elapsed) * 1_000_000));
 					}
-					return $httpCode === 204;
+					return ['code' => $httpCode, 'body' => (string)$RawData];
 				} finally {
 					IPS_SemaphoreLeave("UnifiProtectAPI");
 				}
 			} while ($retry < $maxRetries);
 
-			return false;
+			return ['code' => 429, 'body' => ''];
 		}
 
-		// Faehrt eine PTZ-Kamera auf einen Preset-Slot (-1 = Home) ueber die offizielle API
-		private function ptzGoto(string $cameraID, string $slot): bool {
+		/**
+		 * Faehrt eine PTZ-Kamera auf einen Preset-Slot (-1 = Home) ueber die offizielle API.
+		 * reason: '' (ok), invalid_slot, preset_not_found, not_found, rate_limited, no_response, failed.
+		 * preset_not_found erkennt die Antwort {"name":"NOT_FOUND","entity":"preset"} - der Slot
+		 * ist auf der Kamera nicht belegt.
+		 */
+		private function ptzGoto(string $cameraID, string $slot): array {
 			if ($cameraID === '' || !preg_match('/^-?\d+$/', $slot) || (int)$slot < -1) {
 				$this->SendDebug("UnifiPGW", "ptzGoto: ungueltige Kamera oder Slot (" . $cameraID . ", " . $slot . ")", 0);
-				return false;
+				return ['ok' => false, 'code' => 0, 'reason' => 'invalid_slot', 'error' => ''];
 			}
-			$ok = $this->postApiNoContent('/cameras/' . rawurlencode($cameraID) . '/ptz/goto/' . (int)$slot);
-			$this->SendDebug("UnifiPGW", "ptzGoto: camera=" . $cameraID . ", slot=" . (int)$slot . ", ok=" . ($ok ? 'true' : 'false'), 0);
-			return $ok;
+			$res = $this->postApiNoContent('/cameras/' . rawurlencode($cameraID) . '/ptz/goto/' . (int)$slot);
+			$code = $res['code'];
+			$error = json_decode($res['body'], true);
+			$message = is_array($error) ? (string)($error['error'] ?? '') : '';
+			if ($code === 204) {
+				$reason = '';
+			} elseif ($code === 404 && is_array($error) && ($error['entity'] ?? '') === 'preset') {
+				$reason = 'preset_not_found';
+			} elseif ($code === 404) {
+				$reason = 'not_found';
+			} elseif ($code === 429) {
+				$reason = 'rate_limited';
+			} elseif ($code === 0) {
+				$reason = 'no_response';
+			} else {
+				$reason = 'failed';
+			}
+			$this->SendDebug("UnifiPGW", "ptzGoto: camera=" . $cameraID . ", slot=" . (int)$slot . ", code=" . $code . ", reason=" . ($reason === '' ? 'ok' : $reason), 0);
+			return ['ok' => $reason === '', 'code' => $code, 'reason' => $reason, 'error' => $message];
 		}
 
 		public function getProtectVersion ():string {

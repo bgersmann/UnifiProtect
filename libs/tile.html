@@ -222,10 +222,14 @@
                 body += `<div data-p="3"><div class="seclbl">${E(T('Recording mode'))}</div>
                     <div class="chips">${recModes.map((m) => `<button class="chip ${m === d.recordingMode ? 'on' : ''}" data-recmode="${E(m)}">${E(T(m))}</button>`).join('')}</div></div>`;
             }
-            // PTZ-Presets sind Befehle: die API meldet keine aktive Position, daher kein "on"-Chip
+            // PTZ-Presets sind Befehle: die API meldet keine aktive Position, daher kein "on"-Chip.
+            // Slots, die die Kamera als nicht vorhanden gemeldet hat, erscheinen als Warnung.
             if (Array.isArray(d.presets) && d.presets.length) {
+                const missing = Array.isArray(d.presetsMissing) ? d.presetsMissing : [];
                 body += `<div data-p="4"><div class="seclbl">${E(T('PTZ-Presets'))}</div>
-                    <div class="chips">${d.presets.map((p) => `<button class="chip" data-preset="${E(p.slot)}">${E(p.name)}</button>`).join('')}</div></div>`;
+                    <div class="chips">${d.presets.map((p) => missing.includes(p.slot)
+                        ? `<button class="chip warn" data-preset="${E(p.slot)}" title="${E(T('Preset not found on the camera'))}">${icon('triangle-exclamation')} ${E(p.name)}</button>`
+                        : `<button class="chip" data-preset="${E(p.slot)}">${E(p.name)}</button>`).join('')}</div></div>`;
             }
             // Spruenge zu Stream/Schnappschuss nur, wenn die Visualisierung openObject kann (ab Symcon 8.2)
             const canOpen = typeof openObject === 'function';

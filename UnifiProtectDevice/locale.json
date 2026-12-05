@@ -89,8 +89,14 @@
             "Presets": "Presets",
             "Home": "Home",
             "Slot": "Slot",
+            "PTZ presets are not enabled for this instance.": "PTZ-Presets sind für diese Instanz nicht aktiviert.",
+            "Slot %d is not in the preset list.": "Slot %d steht nicht in der Preset-Liste.",
+            "Preset \"%s\" (slot %d) does not exist on the camera. Save the preset in UniFi Protect or remove it from the preset list.": "Preset \"%s\" (Slot %d) existiert auf der Kamera nicht. Preset in UniFi Protect speichern oder aus der Preset-Liste entfernen.",
+            "Moving to preset \"%s\" (slot %d) failed: %s": "Anfahren von Preset \"%s\" (Slot %d) fehlgeschlagen: %s",
+            "no response from the gateway or controller": "keine Antwort von Gateway oder Controller",
+            "Preset not found on the camera": "Preset auf der Kamera nicht vorhanden",
             "Moves a PTZ camera to a saved preset. The variable holds the last preset sent, not the current position.": "Fährt eine PTZ-Kamera auf ein gespeichertes Preset. Die Variable zeigt das zuletzt gesendete Preset, nicht die aktuelle Position.",
-            "Preset names are read from the controller via the unofficial API. Empty slots are not shown.": "Die Preset-Namen werden über die inoffizielle API vom Controller gelesen. Leere Slots werden nicht angezeigt.",
+            "Preset names are read from the controller via the unofficial API. Home is always offered, empty slots are not shown.": "Die Preset-Namen werden über die inoffizielle API vom Controller gelesen. Home wird immer angeboten, leere Slots werden nicht angezeigt.",
             "The unofficial API is not enabled in the gateway: enter the preset slots and names manually (slot -1 = Home, 0 and up = further presets).": "Die inoffizielle API ist im Gateway nicht aktiviert: Preset-Slots und Namen bitte manuell eintragen (Slot -1 = Home, ab 0 = weitere Presets)."
         }
     }

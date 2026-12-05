@@ -57,6 +57,7 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			$this->RegisterPropertyBoolean( 'ptzPresets', false );
 			$this->RegisterPropertyString( 'ptzPresetList', '[]' );
 			$this->RegisterAttributeString( 'ptzPresetOptions', '[]' );
+			$this->RegisterAttributeString( 'ptzMissingSlots', '[]' );
 			$this->RegisterAttributeBoolean( 'supportFullHDSnapshot', false );
 			$this->RegisterAttributeString( 'prevValues4Privacy', '' );
 			$this->RegisterTimer( 'Collect Data', 0, "UNIFIPDV_getData(\$_IPS['TARGET']);" );
@@ -158,7 +159,8 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				$this->TileUpdate([
 					'privacy'       => $privPrivacy ? (bool)@$this->GetValue('Privacy') : null,
 					'recordingMode' => $privRecording ? (string)@$this->GetValue('RecordingMode') : null,
-					'presets'       => $ptzEnabled ? $this->ptzStoredPresets() : []
+					'presets'        => $ptzEnabled ? $this->ptzStoredPresets() : [],
+					'presetsMissing' => $ptzEnabled ? $this->ptzMissingSlots() : []
 				]);
 			}
 
@@ -659,6 +661,7 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 					$tile['recordingMode'] = (string)@$this->GetValue('RecordingMode');
 				}
 				$tile['presets'] = $this->ptzEnabled() ? $this->ptzStoredPresets() : [];
+				$tile['presetsMissing'] = $this->ptzEnabled() ? $this->ptzMissingSlots() : [];
 			}
 			$this->TileUpdate($tile);
 			if ($this->ReadPropertyBoolean('Active') && $this->HasActiveParent()) {
@@ -860,21 +863,68 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 		 */
 		public function GotoPreset(int $slot): bool
 		{
+			return $this->ptzGoto($slot) === '';
+		}
+
+		/**
+		 * Fuehrt den Preset-Befehl aus und liefert '' bei Erfolg, sonst eine lesbare Fehlermeldung.
+		 * Ein auf der Kamera nicht belegter Slot wird in der Kachel markiert; bei aktivierter
+		 * inoffizieller API wird die Preset-Liste sofort neu gelesen.
+		 */
+		private function ptzGoto(int $slot): string
+		{
 			if (!$this->ptzEnabled() || !$this->ReadPropertyBoolean('Active')) {
 				$this->SendDebug("UnifiPDevice", "GotoPreset: PTZ-Presets nicht aktiv", 0);
-				return false;
+				return $this->Translate('PTZ presets are not enabled for this instance.');
 			}
-			if (!in_array($slot, array_column($this->ptzStoredPresets(), 'slot'), true)) {
+			$name = null;
+			foreach ($this->ptzStoredPresets() as $preset) {
+				if ($preset['slot'] === $slot) {
+					$name = (string)$preset['name'];
+					break;
+				}
+			}
+			if ($name === null) {
 				$this->SendDebug("UnifiPDevice", "GotoPreset: Slot " . $slot . " ist nicht in der Preset-Liste", 0);
-				return false;
+				return sprintf($this->Translate('Slot %d is not in the preset list.'), $slot);
 			}
-			$ok = $this->Send('ptzGoto', (string)$slot) === true;
-			if ($ok) {
+			$ret = $this->Send('ptzGoto', (string)$slot);
+			if (is_array($ret) && ($ret['ok'] ?? false) === true) {
 				$this->SetValue('Preset', (string)$slot);
-			} else {
-				$this->LogMessage("PTZ goto to slot " . $slot . " failed", KL_WARNING);
+				$this->ptzMarkMissing($slot, false);
+				return '';
 			}
-			return $ok;
+			$reason = is_array($ret) ? (string)($ret['reason'] ?? 'failed') : 'no_response';
+			if ($reason === 'preset_not_found') {
+				$message = sprintf($this->Translate('Preset "%s" (slot %d) does not exist on the camera. Save the preset in UniFi Protect or remove it from the preset list.'), $name, $slot);
+				$this->LogMessage($message, KL_WARNING);
+				$this->ptzMarkMissing($slot, true);
+				if ($this->privApiAvailable()) {
+					$this->ptzRefreshPresets();
+				}
+				return $message;
+			}
+			$detail = $reason === 'no_response' ? $this->Translate('no response from the gateway or controller') : ('HTTP ' . (int)($ret['code'] ?? 0) . (($ret['error'] ?? '') !== '' ? ', ' . $ret['error'] : ''));
+			$message = sprintf($this->Translate('Moving to preset "%s" (slot %d) failed: %s'), $name, $slot, $detail);
+			$this->LogMessage($message, KL_WARNING);
+			return $message;
+		}
+
+		// Merkt Slots, die laut Kamera nicht belegt sind; die Kachel zeigt sie als Warnung
+		private function ptzMarkMissing(int $slot, bool $missing): void
+		{
+			$slots = array_values(array_filter($this->ptzMissingSlots(), fn ($s) => $s !== $slot));
+			if ($missing) {
+				$slots[] = $slot;
+			}
+			$this->WriteAttributeString('ptzMissingSlots', json_encode($slots));
+			$this->TileUpdate(['presetsMissing' => $slots]);
+		}
+
+		private function ptzMissingSlots(): array
+		{
+			$slots = json_decode($this->ReadAttributeString('ptzMissingSlots'), true);
+			return is_array($slots) ? array_map('intval', $slots) : [];
 		}
 
 		private function ptzEnabled(): bool
@@ -939,7 +989,11 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			$this->WriteAttributeString('ptzPresetOptions', json_encode($presets));
 			$this->MaintainVariable('Preset', $this->Translate('Preset'), VARIABLETYPE_STRING, $this->ptzPresentation($presets), self::PRESET_POSITION, true);
 			$this->MaintainAction('Preset', true);
-			$this->TileUpdate(['presets' => $presets]);
+			// Markierung fehlender Slots nur behalten, solange der Slot noch in der Liste steht
+			$slots = array_column($presets, 'slot');
+			$missing = array_values(array_filter($this->ptzMissingSlots(), fn ($s) => in_array($s, $slots, true)));
+			$this->WriteAttributeString('ptzMissingSlots', json_encode($missing));
+			$this->TileUpdate(['presets' => $presets, 'presetsMissing' => $missing]);
 		}
 
 		/**
@@ -958,6 +1012,11 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 					return;
 				}
 				$rows = $ret;
+				// Home (Slot -1) gibt es laut Integration API immer, die inoffizielle Liste
+				// fuehrt es aber nicht; ohne Namen wird es in ptzNormalizePresets zu "Home"
+				if (!in_array(-1, array_map('intval', array_column($rows, 'slot')), true)) {
+					$rows[] = ['slot' => -1, 'name' => ''];
+				}
 			} else {
 				$rows = json_decode($this->ReadPropertyString('ptzPresetList'), true);
 				if (!is_array($rows)) {
@@ -1057,7 +1116,7 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 				$ptzItems[] = array( 'type' => 'Label', 'label' => $this->Translate('Moves a PTZ camera to a saved preset. The variable holds the last preset sent, not the current position.') );
 				$ptzItems[] = array( 'type' => 'CheckBox', 'name' => 'ptzPresets', 'caption' => $this->Translate('PTZ-Presets') );
 				if ($privApiAvailable) {
-					$ptzItems[] = array( 'type' => 'Label', 'label' => $this->Translate('Preset names are read from the controller via the unofficial API. Empty slots are not shown.') );
+					$ptzItems[] = array( 'type' => 'Label', 'label' => $this->Translate('Preset names are read from the controller via the unofficial API. Home is always offered, empty slots are not shown.') );
 				} else {
 					$ptzItems[] = array( 'type' => 'Label', 'label' => $this->Translate('The unofficial API is not enabled in the gateway: enter the preset slots and names manually (slot -1 = Home, 0 and up = further presets).') );
 					$ptzItems[] = array(
@@ -1248,7 +1307,11 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 					break;
 				case 'Preset':
 					$this->SendDebug("UnifiPDevice", "Preset: goto slot " . json_encode($Value), 0);
-					$this->GotoPreset((int)$Value);
+					$error = $this->ptzGoto((int)$Value);
+					if ($error !== '') {
+						// Ausgaben ueber echo erscheinen als Rueckmeldung in der Visualisierung
+						echo $error;
+					}
 					break;
 				case 'UpdatePrivApi':
 					$this->UpdatePrivApi();
