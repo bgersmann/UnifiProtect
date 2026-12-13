@@ -4,21 +4,39 @@
     :root {
         /* --accent-color, --content-color und --card-color liefert das HTML-SDK. */
         --on-accent: #101114;
+        /* Rollenfarben zeigen einen Zustand; Bedienung nutzt die Akzentfarbe. */
         --ok: #19d400;
         --warn: #f5b800;
         --err: #f55143;
+        --event: #f08a24;
+        /* Schrift auf vollen Rollenfarben (Gelb/Orange) */
+        --on-role: #1a1400;
         --muted: rgba(128, 128, 128, .95);
         --muted: color-mix(in srgb, var(--content-color) 62%, transparent);
         --track: rgba(128, 128, 128, .22);
         --track: color-mix(in srgb, var(--content-color) 14%, transparent);
         --line: rgba(128, 128, 128, .18);
         --line: color-mix(in srgb, var(--content-color) 10%, transparent);
+        /* Reine Aktionen: neutral hinterlegt */
+        --neutral: rgba(128, 128, 128, .14);
+        --neutral: color-mix(in srgb, var(--content-color) 8%, transparent);
+        --neutral-hover: rgba(128, 128, 128, .22);
+        --neutral-hover: color-mix(in srgb, var(--content-color) 14%, transparent);
+        /* Bedienung "nicht gewaehlt / aus": Akzent getoent */
+        --tint: rgba(128, 128, 128, .22);
+        --tint: color-mix(in srgb, var(--accent-color) 16%, transparent);
+        --tint-hover: rgba(128, 128, 128, .3);
+        --tint-hover: color-mix(in srgb, var(--accent-color) 22%, transparent);
+        --accent-text: var(--accent-color);
+        --accent-text: color-mix(in srgb, var(--accent-color) 72%, var(--content-color));
         --ok-text: var(--ok);
         --ok-text: color-mix(in srgb, var(--ok) 78%, var(--content-color));
         --warn-text: var(--warn);
         --warn-text: color-mix(in srgb, var(--warn) 72%, var(--content-color));
         --err-text: var(--err);
         --err-text: color-mix(in srgb, var(--err) 85%, var(--content-color));
+        --event-text: var(--event);
+        --event-text: color-mix(in srgb, var(--event) 82%, var(--content-color));
     }
     * { box-sizing: border-box; }
     html, body { height: 100%; overflow: hidden; }
@@ -33,14 +51,15 @@
     .head { display: flex; align-items: center; gap: .7em; min-width: 0; padding-right: 1.6em; flex: none; }
     .ic { position: relative; font-size: 1.3em; width: 1.3em; text-align: center; flex: none; line-height: 1; }
     .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
-    .ic .dot { position: absolute; right: -4px; bottom: -3px; box-shadow: 0 0 0 2px var(--card-color); }
+    .ic .dot { position: absolute; right: -4px; bottom: -3px; }
     .ok { background: var(--ok); }
     .warn { background: var(--warn); }
     .err { background: var(--err); }
+    .event { background: var(--event); }
     .unknown { background: var(--muted); }
     .ht { min-width: 0; line-height: 1.25; }
     .ht div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sub { font-size: .78em; color: var(--muted); }
+    .sub { font-size: 11px; color: var(--muted); }
     /* Symcon zeichnet Icon und Name selbst, wenn die Kachel eine Titelzeile hat. */
     .head .inline-dot { display: none; }
     .titled .head { gap: .45em; }
@@ -48,24 +67,28 @@
     .titled .head .inline-dot { display: inline-block; }
     .narrow:not(.titled) .sub { display: none; }
 
+    /* Kennzahlen: Beschriftung oben (klein, gedimmt, Grossbuchstaben), Wert fett */
     .kpis { display: flex; gap: .55em; flex: none; }
-    .kpi { flex: 1 1 0; min-width: 0; line-height: 1.15; }
-    .kpi .v { font-size: 1.55em; white-space: nowrap; }
-    .kpi .v small { font-size: .55em; color: var(--muted); }
-    .kpi .l { font-size: .74em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .kpi { flex: 1 1 0; min-width: 0; line-height: 1.15; display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 1px; }
+    .kpi .v { font-size: 1.35em; font-weight: 700; white-space: nowrap; }
+    .kpi .v small { font-size: .55em; font-weight: 400; color: var(--muted); }
+    .kpi .l { font-size: 9px; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .txtok { color: var(--ok-text); }
     .txtwarn { color: var(--warn-text); }
     .txterr { color: var(--err-text); }
+    .txtevent { color: var(--event-text); }
 
+    /* Balken und Ring zeigen Messwerte: im Normalbereich OK-Farbe (okc), sonst Warn-/Fehlerfarbe */
     .bars { display: flex; gap: 1em; flex: none; }
     .narrow .bars { flex-direction: column; gap: .35em; }
     .barx { flex: 1 1 0; min-width: 0; }
     #t > .barx { flex: none; }
     .barx .r { display: flex; justify-content: space-between; gap: .5em; font-size: .76em; line-height: 1.35; color: var(--muted); }
     .barx .r span { white-space: nowrap; }
-    .barx .r span:last-child { color: var(--content-color); }
+    .barx .r span:last-child { color: var(--content-color); font-weight: 700; }
     .track { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; margin-top: 2px; }
     .track i { display: block; height: 100%; background: var(--accent-color); border-radius: 3px; }
+    .track i.okc { background: var(--ok); }
     .track i.warn { background: var(--warn); }
     .track i.err { background: var(--err); }
 
@@ -74,10 +97,11 @@
     .ring svg { transform: rotate(-90deg); display: block; }
     .ring .bg { stroke: var(--track); }
     .ring .fg { stroke: var(--accent-color); }
+    .ring .fg.okc { stroke: var(--ok); }
     .ring .fg.warn { stroke: var(--warn); background: none; }
     .ring .fg.err { stroke: var(--err); background: none; }
-    .ring div { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; font-size: .86em; }
-    .ring small { font-size: .72em; color: var(--muted); }
+    .ring div { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; font-size: .86em; font-weight: 700; }
+    .ring small { font-size: .72em; font-weight: 400; color: var(--muted); }
     .short .for-tall { display: none !important; }
     body:not(.short) .for-short { display: none !important; }
 
@@ -85,33 +109,43 @@
     .row { display: flex; justify-content: space-between; gap: .85em; padding: .28em 0; border-top: 1px solid var(--line); font-size: .85em; line-height: 1.3; }
     .row.first { border-top: 0; }
     .row span:first-child { color: var(--muted); white-space: nowrap; }
-    .row span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row span:last-child { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     .state { display: flex; align-items: center; justify-content: space-between; gap: .7em; flex: none; line-height: 1.2; }
-    .state .big { font-size: 1.5em; }
-    .toggle { width: 42px; height: 24px; border-radius: 12px; border: 0; background: var(--track); position: relative; cursor: pointer; flex: none; padding: 0; }
-    .toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--content-color); transition: left .15s; }
-    .toggle[aria-checked=true] { background: var(--accent-color); }
-    .toggle[aria-checked=true]::after { left: 21px; background: var(--on-accent); }
-    .toggle.armed { outline: 2px solid var(--err); outline-offset: 2px; }
-    .chips { display: flex; gap: 5px; flex-wrap: wrap; flex: none; }
-    .chip { font-size: .74em; padding: 2px 7px; border-radius: 10px; background: var(--track); white-space: nowrap; border: 0; color: var(--content-color); font-family: inherit; }
-    .chip.on { background: var(--accent-color); color: var(--on-accent); }
-    .chip.warn { background: var(--warn); color: #1a1400; }
-    button.chip { cursor: pointer; }
+    .state .big { font-size: 1.5em; font-weight: 700; }
 
-    .btn { border: 0; border-radius: 8px; padding: .5em .8em; font: inherit; font-size: .85em; background: var(--track); color: var(--content-color); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: .5em; min-width: 0; }
-    .btnrow { display: flex; gap: 6px; flex: none; min-width: 0; }
-    /* Kamera-Aktionsleiste: reine Icon-Buttons etwas groesser und besser tippbar */
-    .btnrow .btn { font-size: 1.1em; padding: .5em 1em; }
-    .seclbl { font-size: .74em; color: var(--muted); line-height: 1.35; margin-bottom: 3px; }
-    .privrow { display: flex; align-items: center; justify-content: space-between; gap: .7em; flex: none; font-size: .85em; line-height: 1.3; }
-    .toggle.sm { width: 34px; height: 20px; border-radius: 10px; }
-    .toggle.sm::after { width: 14px; height: 14px; }
-    .toggle.sm[aria-checked=true]::after { left: 17px; }
-    .btn i { color: var(--accent-color); }
+    /* Alle Bedienelemente sind 22 px hoch. Schalter: aus = Akzent getoent, an = Akzent voll.
+       Der Knopf bleibt im Aus-Zustand neutral - akzentfarben wuerde er wie "an" wirken. */
+    .toggle { width: 38px; height: 22px; border-radius: 11px; border: 0; background: var(--tint); position: relative; cursor: pointer; flex: none; padding: 0; }
+    .toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--content-color); transition: left .15s; }
+    .toggle[aria-checked=true] { background: var(--accent-color); }
+    .toggle[aria-checked=true]::after { left: 19px; background: var(--on-accent); }
+    /* Bestaetigung (zweites Tippen) ohne Rahmen: der Schalter faerbt sich in Warnfarbe */
+    .toggle.armed { background: var(--warn); }
+    .toggle.armed::after { background: var(--on-role); }
+
+    /* Chips: als <button> Auswahl (gewaehlt = Akzent voll, sonst Akzent getoent),
+       als <span> Zustands-Badge (klein, fett, keine Bedienung) */
+    .chips { display: flex; gap: 5px; flex-wrap: wrap; flex: none; }
+    .chip { white-space: nowrap; border: 0; font-family: inherit; display: inline-flex; align-items: center; justify-content: center; }
+    button.chip { height: 22px; padding: 0 10px; border-radius: 6px; font-size: 11px; font-weight: 400; background: var(--tint); color: var(--accent-text); cursor: pointer; }
+    button.chip:hover { background: var(--tint-hover); }
+    button.chip.on, button.chip.on:hover { background: var(--accent-color); color: var(--on-accent); }
+    button.chip:disabled { opacity: .3; cursor: default; }
+    /* Das gewaehlte Element bleibt auch gesperrt lesbar - es zeigt den aktuellen Stand */
+    button.chip.on:disabled { opacity: 1; }
+    span.chip { height: 18px; padding: 0 7px; border-radius: 6px; font-size: 10px; font-weight: 700; background: var(--neutral); color: var(--muted); }
+    span.chip.event { background: var(--event); color: var(--on-role); }
+
+    /* Knoepfe fuer reine Aktionen: neutral, 22 px hoch, 11 px, nicht fett - auch das Icon bleibt neutral */
+    .btn { height: 22px; padding: 0 10px; border: 0; border-radius: 6px; font: inherit; font-size: 11px; font-weight: 400; background: var(--neutral); color: var(--content-color); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; }
+    .btn:hover { background: var(--neutral-hover); }
+    .btn i { color: inherit; font-size: 13px; }
     .btn.busy { opacity: .6; }
     .btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .btnrow { display: flex; gap: 6px; flex: none; min-width: 0; }
+    .seclbl { font-size: 9px; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); line-height: 1.35; margin-bottom: 3px; }
+    .privrow { display: flex; align-items: center; justify-content: space-between; gap: .7em; flex: none; font-size: .85em; line-height: 1.3; }
     .hooks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; flex: none; }
     .narrow .hooks { grid-template-columns: 1fr; }
 
@@ -120,8 +154,8 @@
     .ev.first { border-top: 0; }
     .ev .d { min-width: 0; flex: 1; }
     .ev .d div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .ev .d .s { font-size: .78em; color: var(--muted); }
-    .ev .rt { font-size: .78em; color: var(--muted); white-space: nowrap; }
+    .ev .d .s { font-size: 11px; color: var(--muted); }
+    .ev .rt { font-size: 11px; color: var(--muted); white-space: nowrap; }
 
     .foot { margin-top: auto; display: flex; gap: .85em; align-items: center; font-size: .76em; color: var(--muted); white-space: nowrap; overflow: hidden; flex: none; }
     .foot span { display: inline-flex; align-items: center; gap: 4px; }
@@ -214,7 +248,7 @@
             // Funktionen der inoffiziellen API: nur wenn das Modul die Felder liefert (einzeln aktivierte Optionen)
             if (d.privacy === true || d.privacy === false) {
                 body += `<div class="privrow" data-p="2"><span>${E(T('Privacy'))}</span>
-                    <button class="toggle sm" role="switch" aria-checked="${d.privacy}" aria-label="${E(T('Privacy'))}" data-privacy></button></div>`;
+                    <button class="toggle" role="switch" aria-checked="${d.privacy}" aria-label="${E(T('Privacy'))}" data-privacy></button></div>`;
             }
             if (has(d.recordingMode)) {
                 const recModes = ['adaptive', 'always', 'never', 'schedule', 'detections'];
@@ -267,10 +301,10 @@
                 body += kpis(items);
             }
             if (has(d.battery)) {
-                body += bar(T('Battery'), d.battery, `${num(d.battery)} %`, d.battery <= 15 ? 'err' : (d.battery <= 30 ? 'warn' : ''));
+                body += bar(T('Battery'), d.battery, `${num(d.battery)} %`, d.battery <= 15 ? 'err' : (d.battery <= 30 ? 'warn' : 'okc'));
             }
         } else if (type === 'UP-AirQuality') {
-            const aqiCls = d.aqi >= 150 ? 'err' : (d.aqi >= 100 ? 'warn' : '');
+            const aqiCls = d.aqi >= 150 ? 'err' : (d.aqi >= 100 ? 'warn' : 'okc');
             const items = [];
             if (has(d.co2)) {
                 items.push([`${num(d.co2)}<small> ppm</small>`, 'CO2']);
@@ -323,25 +357,25 @@
         const events = s.events || [];
         const active = events.length > 0;
         const sub = active ? `${num(events.length)} ${T(events.length === 1 ? 'active event' : 'active events')}` : T('No active events');
-        let body = kpis([[`<span class="${active ? 'txtwarn' : ''}">${num(events.length)}</span>`, T('Active events')]]);
+        let body = kpis([[`<span class="${active ? 'txtevent' : ''}">${num(events.length)}</span>`, T('Active events')]]);
         if (active) {
             const now = Date.now() / 1000;
             body += `<div class="evs">${events.slice(0, 8).map((ev, i) => `<div class="ev ${i === 0 ? 'first' : ''}">
-                <span class="dot warn"></span>
+                <span class="dot event"></span>
                 <div class="d"><div>${E(eventLabel(ev.type))}</div><div class="s">${E(ev.device || '')}</div></div>
                 ${ev.start > 0 ? `<span class="rt">${E(since(now - ev.start))}</span>` : ''}</div>`).join('')}</div>`;
         }
         const globals = (s.globals || []);
         if (globals.length) {
-            body += `<div class="chips wide-only" data-p="3">${globals.map((g) => `<span class="chip ${g.active ? 'warn' : ''}">${E(eventLabel(g.type))}</span>`).join('')}</div>`;
+            body += `<div class="chips wide-only" data-p="3">${globals.map((g) => `<span class="chip ${g.active ? 'event' : ''}">${E(eventLabel(g.type))}</span>`).join('')}</div>`;
         }
-        return head('sensor', s.name || 'UniFi Protect', sub, active ? 'warn' : 'ok') + body + '<div class="foot"></div>';
+        return head('sensor', s.name || 'UniFi Protect', sub, active ? 'event' : 'ok') + body + '<div class="foot"></div>';
     }
 
     function renderAlarm(a) {
         const status = String(a.status || '').toLowerCase();
         const statusMap = {
-            disabled: ['Disarmed', '', 'err'],
+            disabled: ['Disarmed', '', 'unknown'],
             arming: ['Arming', 'txtwarn', 'warn'],
             armed: ['Armed', 'txtok', 'ok'],
             disarming: ['Disarming', 'txtwarn', 'warn'],
@@ -363,7 +397,7 @@
             rowsHtml += `<div class="evs" style="flex:none">${profileStates.map((p, i) => `<div class="ev ${i === 0 ? 'first' : ''}">
                 <span class="dot ${stateDot[p.status] || 'unknown'}"></span>
                 <div class="d"><div>${E(p.name)}</div><div class="s">${E(T((statusMap[p.status] || [p.status])[0]))}</div></div>
-                <button class="toggle sm" role="switch" aria-checked="${p.armed === true}" aria-label="${E(p.name)}" data-profarm="${E(p.ident)}"></button></div>`).join('')}</div>`;
+                <button class="toggle" role="switch" aria-checked="${p.armed === true}" aria-label="${E(p.name)}" data-profarm="${E(p.ident)}"></button></div>`).join('')}</div>`;
             return head('shield-halved', a.name || 'Alarm', `${num(profileStates.filter((p) => p.armed).length)} / ${num(profileStates.length)} ${T('profiles armed')}`, dot) + rowsHtml + '<div class="foot"></div>';
         }
         let body = `<div class="state"><div><span class="big ${cls}" id="alarmState">${E(T(label))}</span>

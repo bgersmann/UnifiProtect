@@ -5,6 +5,8 @@
 - **Alarmprofile mit Protect 7.4:** Ab Protect 7.4 (mit UniFi OS 6.1) läuft die Alarmverwaltung über den globalen Alarm-Manager ("Automations" / "Alarm Security"), die bisherigen Endpunkte liefern dort keine Profile mehr. **UnifiProtectAlarmProfiles** unterstützt jetzt beide Betriebsarten und erkennt sie automatisch am NVR-Flag `useExternalAlarmManager`.
 - **Mehrere Profile gleichzeitig:** Im globalen Modus gibt es je Profil einen eigenen Schalter und Status; die Kachel zeigt eine Zeile je Profil. Die bisherigen Variablen bleiben als Gesamtsicht erhalten.
 - **Webhook-Automations automatisch:** **UnifiWebhook** liest die Automations mit Webhook-Auslöser selbst vom Controller und bietet je Automation eine Checkbox "Aktiv in IP-Symcon" (Auslöse-Variable und Kachel-Button). Benötigt die im Gateway aktivierte inoffizielle API; die manuelle Webhook-Liste bleibt nutzbar.
+- **Kachel-Design vereinheitlicht** (angelehnt an den Design-Leitfaden von WwxTileVisu): alle Bedienelemente gleich hoch (22 px), nicht gewählte Auswahl-Chips akzentfarben getönt, Aktionsknöpfe neutral, Ereignisse in Orange, Messwerte im Normalbereich in Grün, Kennzahlen mit kleiner Beschriftung oben und fettem Wert. "Unscharf" wird nicht mehr mit rotem Punkt angezeigt.
+- Unveränderte Kachel-Zustände werden nicht mehr erneut an die Visualisierung gesendet.
 
 ## Version 2.3 (2026-11-27)
 

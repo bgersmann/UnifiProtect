@@ -34,6 +34,11 @@ trait UnifiProtectTile
         $state['kind'] = $this->TileKind();
         $state['inactive'] = false;
         $json = (string) json_encode($state, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        // Nur senden, wenn sich der Zustand geaendert hat: jede Nachricht zeichnet die Kachel
+        // auf allen geoeffneten Visualisierungen neu (z.B. bei jedem WebSocket-Update)
+        if ($json === $this->GetBuffer('TileState')) {
+            return;
+        }
         $this->SetBuffer('TileState', $json);
         $this->UpdateVisualizationValue($json);
     }
