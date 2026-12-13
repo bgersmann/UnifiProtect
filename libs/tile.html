@@ -70,8 +70,9 @@
     /* Kennzahlen: Beschriftung oben (klein, gedimmt, Grossbuchstaben), Wert fett */
     .kpis { display: flex; gap: .55em; flex: none; }
     .kpi { flex: 1 1 0; min-width: 0; line-height: 1.15; display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 1px; }
-    .kpi .v { font-size: 1.35em; font-weight: 700; white-space: nowrap; }
-    .kpi .v small { font-size: .55em; font-weight: 400; color: var(--muted); }
+    /* Wert halbfett und nur wenig groesser als der Fliesstext: fett und gross wirkte zu wuchtig */
+    .kpi .v { font-size: 1.15em; font-weight: 600; white-space: nowrap; }
+    .kpi .v small { font-size: .65em; font-weight: 400; color: var(--muted); }
     .kpi .l { font-size: 9px; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .txtok { color: var(--ok-text); }
     .txtwarn { color: var(--warn-text); }
@@ -137,10 +138,12 @@
     span.chip { height: 18px; padding: 0 7px; border-radius: 6px; font-size: 10px; font-weight: 700; background: var(--neutral); color: var(--muted); }
     span.chip.event { background: var(--event); color: var(--on-role); }
 
-    /* Knoepfe fuer reine Aktionen: neutral, 22 px hoch, 11 px, nicht fett - auch das Icon bleibt neutral */
-    .btn { height: 22px; padding: 0 10px; border: 0; border-radius: 6px; font: inherit; font-size: 11px; font-weight: 400; background: var(--neutral); color: var(--content-color); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; }
+    /* Knoepfe fuer reine Aktionen: neutral, nicht fett - auch das Icon bleibt neutral.
+       Bewusst groesser als die 22 px der Chips und Schalter: die reinen Icon-Knoepfe
+       (Stream, Schnappschuss) waren mit 22 px zu klein zum Antippen. */
+    .btn { height: 30px; padding: 0 14px; border: 0; border-radius: 6px; font: inherit; font-size: 12px; font-weight: 400; background: var(--neutral); color: var(--content-color); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; }
     .btn:hover { background: var(--neutral-hover); }
-    .btn i { color: inherit; font-size: 13px; }
+    .btn i { color: inherit; font-size: 16px; }
     .btn.busy { opacity: .6; }
     .btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .btnrow { display: flex; gap: 6px; flex: none; min-width: 0; }
