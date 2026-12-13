@@ -67,7 +67,9 @@
     .titled .head .inline-dot { display: inline-block; }
     .narrow:not(.titled) .sub { display: none; }
 
-    /* Kennzahlen: Beschriftung oben (klein, gedimmt, Grossbuchstaben), Wert fett */
+    /* Kennzahlen: Beschriftung oben (klein, gedimmt, Grossbuchstaben), Wert darunter.
+       Die Kachel verwendet bewusst keinen fetten Schnitt: die Visu liefert Poppins nur in
+       400 und 700, und 700 wirkt neben den uebrigen Kacheln zu schwer. */
     .kpis { display: flex; gap: .55em; flex: none; }
     .kpi { flex: 1 1 0; min-width: 0; line-height: 1.15; display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 1px; }
     /* Wert im normalen Schnitt, dafuer etwas groesser: die Visu liefert Poppins nur in 400 und 700,
@@ -87,7 +89,7 @@
     #t > .barx { flex: none; }
     .barx .r { display: flex; justify-content: space-between; gap: .5em; font-size: .76em; line-height: 1.35; color: var(--muted); }
     .barx .r span { white-space: nowrap; }
-    .barx .r span:last-child { color: var(--content-color); font-weight: 700; }
+    .barx .r span:last-child { color: var(--content-color); }
     .track { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; margin-top: 2px; }
     .track i { display: block; height: 100%; background: var(--accent-color); border-radius: 3px; }
     .track i.okc { background: var(--ok); }
@@ -102,7 +104,7 @@
     .ring .fg.okc { stroke: var(--ok); }
     .ring .fg.warn { stroke: var(--warn); background: none; }
     .ring .fg.err { stroke: var(--err); background: none; }
-    .ring div { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; font-size: .86em; font-weight: 700; }
+    .ring div { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; font-size: .86em; }
     .ring small { font-size: .72em; font-weight: 400; color: var(--muted); }
     .short .for-tall { display: none !important; }
     body:not(.short) .for-short { display: none !important; }
@@ -111,10 +113,10 @@
     .row { display: flex; justify-content: space-between; gap: .85em; padding: .28em 0; border-top: 1px solid var(--line); font-size: .85em; line-height: 1.3; }
     .row.first { border-top: 0; }
     .row span:first-child { color: var(--muted); white-space: nowrap; }
-    .row span:last-child { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     .state { display: flex; align-items: center; justify-content: space-between; gap: .7em; flex: none; line-height: 1.2; }
-    .state .big { font-size: 1.5em; font-weight: 700; }
+    .state .big { font-size: 1.5em; }
 
     /* Alle Bedienelemente sind 22 px hoch. Schalter: aus = Akzent getoent, an = Akzent voll.
        Der Knopf bleibt im Aus-Zustand neutral - akzentfarben wuerde er wie "an" wirken. */
@@ -127,7 +129,7 @@
     .toggle.armed::after { background: var(--on-role); }
 
     /* Chips: als <button> Auswahl (gewaehlt = Akzent voll, sonst Akzent getoent),
-       als <span> Zustands-Badge (klein, fett, keine Bedienung) */
+       als <span> Zustands-Badge (klein, keine Bedienung) */
     .chips { display: flex; gap: 5px; flex-wrap: wrap; flex: none; }
     .chip { white-space: nowrap; border: 0; font-family: inherit; display: inline-flex; align-items: center; justify-content: center; }
     button.chip { height: 22px; padding: 0 10px; border-radius: 6px; font-size: 11px; font-weight: 400; background: var(--tint); color: var(--accent-text); cursor: pointer; }
@@ -136,7 +138,7 @@
     button.chip:disabled { opacity: .3; cursor: default; }
     /* Das gewaehlte Element bleibt auch gesperrt lesbar - es zeigt den aktuellen Stand */
     button.chip.on:disabled { opacity: 1; }
-    span.chip { height: 18px; padding: 0 7px; border-radius: 6px; font-size: 10px; font-weight: 700; background: var(--neutral); color: var(--muted); }
+    span.chip { height: 18px; padding: 0 7px; border-radius: 6px; font-size: 10px; background: var(--neutral); color: var(--muted); }
     span.chip.event { background: var(--event); color: var(--on-role); }
 
     /* Knoepfe fuer reine Aktionen: neutral, nicht fett - auch das Icon bleibt neutral.
