@@ -1,8 +1,12 @@
 # Changelog
 
+## Version 2.6 (2026-12-19)
+
+- **Kennzeichen und Gesichter:** **UnifiProtectEvents** legt auf Wunsch Variablen für das zuletzt erkannte Kennzeichen bzw. die zuletzt erkannte Person an (Text, Kamera, in Protect bekannt) und zeigt die letzten 5 Erkennungen in der Kachel unter "Zuletzt erkannt".
+- Kennzeichen und Namen kommen über die inoffizielle API des Gateways. Ohne sie wird weiterhin gemeldet, dass und an welcher Kamera etwas erkannt wurde; alle bisherigen Funktionen laufen unverändert.
+
 ## Version 2.5 (2026-12-13)
 
-- **Kennzeichen und Gesichter:** **UnifiProtectEvents** legt auf Wunsch Variablen für das zuletzt erkannte Kennzeichen bzw. die zuletzt erkannte Person an (Text, Kamera, in Protect bekannt) und zeigt die letzten 5 Erkennungen in der Kachel. Kennzeichen und Namen kommen über die inoffizielle API des Gateways; ohne sie wird weiterhin gemeldet, dass und an welcher Kamera etwas erkannt wurde.
 - **Kachel-Design vereinheitlicht** (angelehnt an den Design-Leitfaden von WwxTileVisu): Chips und Schalter einheitlich 22 px hoch, nicht gewählte Auswahl akzentfarben getönt, Aktionsknöpfe neutral und mit 30 px gut antippbar, Ereignisse in Orange, Messwerte im Normalbereich in Grün, Kennzahlen mit kleiner Beschriftung oben.
 - **Kein fetter Schnitt mehr:** Die Visualisierung liefert die Schrift nur in normal und fett; Werte stehen jetzt im normalen Schnitt und sind dafür etwas größer.
 - "Unscharf" wird in der Alarm-Kachel nicht mehr mit rotem Punkt angezeigt.
