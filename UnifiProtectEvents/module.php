@@ -37,7 +37,14 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			$this->RegisterPropertyBoolean( 'sensorClosedGlobal', false );
 			$this->RegisterPropertyBoolean( 'lightMotionGlobal', false );
 			$this->RegisterPropertyBoolean( 'smartDetectLoiterZoneGlobal', false );
-			
+			// Erkannte Kennzeichen und Gesichter: Variablen + Abschnitt in der Kachel.
+			// 'detectDetails' holt Kennzeichen/Namen ueber die inoffizielle API des Gateways;
+			// ohne sie wird nur gemeldet, DASS und WO etwas erkannt wurde.
+			$this->RegisterPropertyBoolean( 'detectPlates', false );
+			$this->RegisterPropertyBoolean( 'detectFaces', false );
+			$this->RegisterPropertyBoolean( 'detectDetails', true );
+			$this->RegisterAttributeString( 'Detections', '[]' );
+			$this->RegisterTimer( 'Fetch Detections', 0, "UNIFIPEV_fetchDetections(\$_IPS['TARGET']);" );
 		}
 
 		public function GetCompatibleParents(): string
@@ -76,6 +83,7 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			$this->MaintainVariable( 'sensorClosedGlobal',  $this->Translate('global sensor closed detect') , 0, [ 'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION, 'ICON'=> 'sensor','OPTIONS'=>'[{"Value":false,"Caption":"Keine Bewegung","IconValue":"sensor","IconActive":true,"ColorActive":true,"ColorValue":16077123},{"Value":true,"Caption":"Bewegung erkannt","IconValue":"sensor-on","IconActive":true,"ColorActive":true,"ColorValue":1692672}]'], 0, $this->ReadPropertyBoolean('sensorClosedGlobal'));
 			$this->MaintainVariable( 'lightMotionGlobal',  $this->Translate('global light motion detect') , 0, [ 'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION, 'ICON'=> 'sensor','OPTIONS'=>'[{"Value":false,"Caption":"Keine Bewegung","IconValue":"sensor","IconActive":true,"ColorActive":true,"ColorValue":16077123},{"Value":true,"Caption":"Bewegung erkannt","IconValue":"sensor-on","IconActive":true,"ColorActive":true,"ColorValue":1692672}]'], 0, $this->ReadPropertyBoolean('lightMotionGlobal'));
 			$this->MaintainVariable( 'smartDetectLoiterZoneGlobal',  $this->Translate('global smart detect loiter zone') , 0, [ 'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION, 'ICON'=> 'sensor','OPTIONS'=>'[{"Value":false,"Caption":"Keine Bewegung","IconValue":"sensor","IconActive":true,"ColorActive":true,"ColorValue":16077123},{"Value":true,"Caption":"Bewegung erkannt","IconValue":"sensor-on","IconActive":true,"ColorActive":true,"ColorValue":1692672}]'], 0, $this->ReadPropertyBoolean('smartDetectLoiterZoneGlobal'));
+			$this->maintainDetectionVariables();
 			$this->synchronizeConfiguredVariables();
 			// Variablen mit dem Event-Buffer abgleichen: der Buffer ist nach einem Neustart leer,
 			// die Variablen sind persistiert - haengengebliebene "aktiv"-Zustaende werden so
@@ -175,6 +183,10 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			}
 			$this->SetBuffer("activeEvents", json_encode($activeEvents));
 			$this->SendDebug('UNIFIPEV',json_encode($activeEvents),0);
+			// Erkannte Kennzeichen / Gesichter vormerken (vor der Kachel, damit sie den Eintrag schon zeigt)
+			if (is_string($eventID) && $eventID !== '' && is_string($deviceID)) {
+				$this->trackDetections($eventID, $deviceID, is_array($smartDetectTypesPayload) ? $smartDetectTypesPayload : [], isset($event['item']['end']), (int)($event['item']['start'] ?? 0));
+			}
 			// Kachel (HTML-SDK) mit der aktuellen Ereignisliste aktualisieren
 			$this->TileUpdate($this->TileFromEvents($activeEvents));
 			// Logik für Smart Detection Events
@@ -380,6 +392,16 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			foreach (array_chunk($arrayOptions, $chunkSize) as $optionRow) {
 				$arrayElements[] = array( 'type' => 'RowLayout',  'items' => $optionRow );
 			}
+
+			$arrayElements[] = array('type' => 'Label', 'bold' => true, 'label' => $this->Translate('License plates and faces'));
+			$arrayElements[] = array( 'type' => 'RowLayout', 'items' => array(
+				array( 'type' => 'CheckBox', 'name' => 'detectPlates', 'width' => '220px', 'caption' => $this->Translate('Detected license plates') ),
+				array( 'type' => 'CheckBox', 'name' => 'detectFaces', 'width' => '220px', 'caption' => $this->Translate('Detected faces') ),
+				array( 'type' => 'CheckBox', 'name' => 'detectDetails', 'caption' => $this->Translate('Read plate text and names via unofficial API') )
+			));
+			$arrayElements[] = array('type' => 'Label', 'label' => $this->Translate($this->detectionDetailsAvailable()
+				? 'Unofficial API is active in the gateway: plate text and names are read.'
+				: 'Unofficial API is not active in the gateway: only the fact and the camera of a detection are reported, without plate text or name.'));
 
 			$eventList = $this->getEventConfiguratorValues();
 			$this->SendDebug('UNIFIPEV', 'Device Event List: ' . json_encode($eventList), 0);
@@ -975,6 +997,337 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 			}
 		}
 
+		// ------------------------------------------------------------------------------------
+		// Erkannte Kennzeichen und Gesichter
+		//
+		// Die offizielle API meldet im Ereignis nur den Typ ("licensePlate" / "face" in
+		// smartDetectTypes). Daraus entsteht sofort ein Eintrag ohne Text. Ist die inoffizielle
+		// API im Gateway aktiv, wird der Text (Kennzeichen bzw. Name) nachgeladen: Protect traegt
+		// ihn erst einige Sekunden nach Ereignisbeginn ein (gemessen 2 bis 90 s), daher wird
+		// waehrend des Ereignisses alle 5 s und einmal nach dessen Ende gefragt.
+		// Ohne inoffizielle API bleibt es beim Eintrag ohne Text - alles Uebrige laeuft unveraendert.
+		// Kennzeichen und Namen sind personenbezogen: sie werden nie ins Debug geschrieben.
+		// ------------------------------------------------------------------------------------
+
+		private const GATEWAY_MODULE_ID = '{3F49B3E6-093C-40FA-661C-3D31BE37AEA3}';
+		private const DETECT_KINDS = ['licensePlate' => 'plate', 'face' => 'face'];
+		private const DETECT_HISTORY = 5;   // Eintraege in Kachel und Attribut
+		private const DETECT_MAX_TRIES = 36; // 36 x 5 s = 3 min je Ereignis
+
+		private function detectionKindEnabled(string $kind): bool
+		{
+			return $this->ReadPropertyBoolean($kind === 'plate' ? 'detectPlates' : 'detectFaces');
+		}
+
+		private function maintainDetectionVariables(): void
+		{
+			$text = ['PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION];
+			$plates = $this->ReadPropertyBoolean('detectPlates');
+			$faces = $this->ReadPropertyBoolean('detectFaces');
+			$this->MaintainVariable('PlateLast', $this->Translate('Last license plate'), 3, $text + ['ICON' => 'car'], 0, $plates);
+			$this->MaintainVariable('PlateCamera', $this->Translate('License plate camera'), 3, $text + ['ICON' => 'cctv'], 0, $plates);
+			$this->MaintainVariable('PlateKnown', $this->Translate('License plate known'), 0, $text + ['ICON' => 'circle-check'], 0, $plates);
+			$this->MaintainVariable('FaceLast', $this->Translate('Last person'), 3, $text + ['ICON' => 'user'], 0, $faces);
+			$this->MaintainVariable('FaceCamera', $this->Translate('Person camera'), 3, $text + ['ICON' => 'cctv'], 0, $faces);
+			$this->MaintainVariable('FaceKnown', $this->Translate('Person known'), 0, $text + ['ICON' => 'circle-check'], 0, $faces);
+			// Abgeschaltete Arten nicht weiter aufbewahren (personenbezogene Daten)
+			$list = $this->readDetections();
+			$kept = array_values(array_filter($list, function (array $entry): bool {
+				return $this->detectionKindEnabled((string)$entry['kind']);
+			}));
+			if (count($kept) !== count($list)) {
+				$this->WriteAttributeString('Detections', json_encode($kept));
+			}
+			if (!$plates && !$faces) {
+				$this->SetBuffer('DetectPending', '');
+				$this->SetTimerInterval('Fetch Detections', 0);
+			}
+		}
+
+		private function readDetections(): array
+		{
+			$list = json_decode($this->ReadAttributeString('Detections'), true);
+			if (!is_array($list)) {
+				return [];
+			}
+			return array_values(array_filter($list, static function ($entry): bool {
+				return is_array($entry) && isset($entry['event'], $entry['kind'], $entry['key'], $entry['text'], $entry['known'], $entry['device'], $entry['time']);
+			}));
+		}
+
+		private function writeDetections(array $list): void
+		{
+			// Neueste zuerst, Verlauf kurz halten
+			usort($list, static function (array $a, array $b): int {
+				return (int)$b['time'] <=> (int)$a['time'];
+			});
+			$this->WriteAttributeString('Detections', json_encode(array_slice($list, 0, self::DETECT_HISTORY)));
+		}
+
+		private function readDetectPending(): array
+		{
+			$pending = json_decode($this->GetBuffer('DetectPending'), true);
+			return is_array($pending) ? $pending : [];
+		}
+
+		/**
+		 * Gateway mit derselben Controller-Adresse suchen. Die Events-Instanz haengt an ihrem
+		 * eigenen WebSocket Client und erreicht das Gateway deshalb nicht ueber den Datenfluss.
+		 */
+		private function findGateway(): int
+		{
+			$ids = IPS_GetInstanceListByModuleID(self::GATEWAY_MODULE_ID);
+			$own = strtolower(trim($this->ReadPropertyString('ServerAddress')));
+			foreach ($ids as $id) {
+				if (strtolower(trim((string)@IPS_GetProperty($id, 'ServerAddress'))) === $own) {
+					return $id;
+				}
+			}
+			return count($ids) === 1 ? $ids[0] : 0;
+		}
+
+		// Werden Kennzeichen/Namen gelesen? Nur wenn gewuenscht und die inoffizielle API im Gateway aktiv ist.
+		private function detectionDetailsAvailable(): bool
+		{
+			if (!$this->ReadPropertyBoolean('detectDetails') || !function_exists('UNIFIPGW_getEventDetections')) {
+				return false;
+			}
+			$gateway = $this->findGateway();
+			return $gateway > 0
+				&& (bool)@IPS_GetProperty($gateway, 'privApiActive')
+				&& (string)@IPS_GetProperty($gateway, 'localUser') !== '';
+		}
+
+		private function detectLock(): bool
+		{
+			return IPS_SemaphoreEnter('UNIFIPEV_Detect_' . $this->InstanceID, 2000);
+		}
+
+		private function detectUnlock(): void
+		{
+			IPS_SemaphoreLeave('UNIFIPEV_Detect_' . $this->InstanceID);
+		}
+
+		/**
+		 * Aus einem Ereignis der offiziellen API: je gemeldeter Art (Kennzeichen/Gesicht) einmal
+		 * pro Ereignis einen Eintrag anlegen und - falls moeglich - das Nachladen des Textes anstossen.
+		 */
+		private function trackDetections(string $eventID, string $deviceID, array $types, bool $ended, int $startMs): void
+		{
+			if (!$this->ReadPropertyBoolean('detectPlates') && !$this->ReadPropertyBoolean('detectFaces')) {
+				return;
+			}
+			$kinds = [];
+			foreach (self::DETECT_KINDS as $apiType => $kind) {
+				if (in_array($apiType, $types, true) && $this->detectionKindEnabled($kind)) {
+					$kinds[] = $kind;
+				}
+			}
+			$pending = $this->readDetectPending();
+			if ($kinds === [] && !isset($pending[$eventID])) {
+				return;
+			}
+			$details = $this->detectionDetailsAvailable();
+			if (!$this->detectLock()) {
+				return;
+			}
+			try {
+				$pending = $this->readDetectPending();
+				$list = $this->readDetections();
+				$listChanged = false;
+				foreach ($kinds as $kind) {
+					foreach ($list as $entry) {
+						if ($entry['event'] === $eventID && $entry['kind'] === $kind) {
+							continue 2; // fuer dieses Ereignis schon erfasst
+						}
+					}
+					$list[] = [
+						'event' => $eventID, 'kind' => $kind, 'key' => '', 'text' => '', 'known' => false,
+						'device' => $deviceID, 'time' => $startMs > 0 ? intdiv($startMs, 1000) : time(),
+						// ohne Nachladen sofort melden, sonst erst mit dem Text (oder am Ereignisende)
+						'reported' => !$details
+					];
+					$listChanged = true;
+					if ($details) {
+						if (!isset($pending[$eventID])) {
+							$pending[$eventID] = ['device' => $deviceID, 'tries' => 0, 'ended' => false];
+						}
+					} else {
+						$this->reportDetection($kind, '', false, $deviceID);
+					}
+					$this->SendDebug('UNIFIPEV', 'Erkennung (' . $kind . ') in Ereignis ' . $eventID . ($details ? ', Text wird nachgeladen' : ', ohne Text (inoffizielle API nicht aktiv)'), 0);
+				}
+				$wasEmpty = $this->readDetectPending() === [];
+				if ($ended && isset($pending[$eventID])) {
+					$pending[$eventID]['ended'] = true;
+				}
+				if ($listChanged) {
+					$this->writeDetections($list);
+				}
+				$this->SetBuffer('DetectPending', $pending === [] ? '' : json_encode($pending));
+				if ($pending !== [] && ($wasEmpty || $ended)) {
+					// erster Versuch nach 3 s, nach Ereignisende zeitnah die Schlussabfrage
+					$this->SetTimerInterval('Fetch Detections', $ended ? 2000 : 3000);
+				}
+			} finally {
+				$this->detectUnlock();
+			}
+		}
+
+		/**
+		 * Timer: Text (Kennzeichen / Name) zu den vorgemerkten Ereignissen ueber das Gateway nachladen.
+		 */
+		public function fetchDetections(): void
+		{
+			$this->SetTimerInterval('Fetch Detections', 0);
+			$pending = $this->readDetectPending();
+			if ($pending === []) {
+				return;
+			}
+			$activeIDs = [];
+			foreach ($this->readActiveEvents() as $storedEvent) {
+				if (is_array($storedEvent)) {
+					foreach (array_keys($storedEvent) as $id) {
+						$activeIDs[(string)$id] = true;
+					}
+				}
+			}
+			$gateway = $this->detectionDetailsAvailable() ? $this->findGateway() : 0;
+			// Abfragen ausserhalb der Sperre: sie koennen dauern und duerfen keine Ereignisse aufhalten
+			$results = [];
+			foreach ($pending as $eventID => $info) {
+				$eventID = (string)$eventID;
+				$ended = !empty($info['ended']) || !isset($activeIDs[$eventID]);
+				// Solange das Ereignis laeuft nur fragen, wenn noch ein Eintrag ohne Text offen ist
+				if (!$ended && !$this->hasOpenDetection($eventID)) {
+					continue;
+				}
+				$result = ['available' => false, 'detections' => []];
+				if ($gateway > 0) {
+					$answer = @UNIFIPGW_getEventDetections($gateway, $eventID);
+					if (is_array($answer)) {
+						$result = $answer;
+					}
+				}
+				$results[$eventID] = ['ended' => $ended, 'result' => $result];
+			}
+			if (!$this->detectLock()) {
+				$this->SetTimerInterval('Fetch Detections', 5000);
+				return;
+			}
+			$changed = false;
+			try {
+				$pending = $this->readDetectPending();
+				$list = $this->readDetections();
+				foreach ($results as $eventID => $data) {
+					if (!isset($pending[$eventID])) {
+						continue;
+					}
+					$available = !empty($data['result']['available']);
+					if ($available) {
+						$changed = $this->applyDetections($list, (string)$eventID, (string)$pending[$eventID]['device'], (array)($data['result']['detections'] ?? [])) || $changed;
+					}
+					$pending[$eventID]['tries'] = (int)($pending[$eventID]['tries'] ?? 0) + 1;
+					$ended = $data['ended'] || !empty($pending[$eventID]['ended']);
+					if ($ended || !$available || $pending[$eventID]['tries'] >= self::DETECT_MAX_TRIES) {
+						// Abschluss: Eintraege, zu denen kein Text kam, trotzdem (ohne Text) melden
+						foreach ($list as $index => $entry) {
+							if ($entry['event'] === (string)$eventID && empty($entry['reported'])) {
+								$list[$index]['reported'] = true;
+								$this->reportDetection((string)$entry['kind'], '', false, (string)$entry['device']);
+								$changed = true;
+							}
+						}
+						unset($pending[$eventID]);
+					}
+				}
+				if ($changed) {
+					$this->writeDetections($list);
+				}
+				$this->SetBuffer('DetectPending', $pending === [] ? '' : json_encode($pending));
+				if ($pending !== []) {
+					$this->SetTimerInterval('Fetch Detections', 5000);
+				}
+			} finally {
+				$this->detectUnlock();
+			}
+			if ($changed) {
+				$this->TileUpdate($this->TileFromEvents());
+			}
+		}
+
+		private function hasOpenDetection(string $eventID): bool
+		{
+			foreach ($this->readDetections() as $entry) {
+				if ($entry['event'] === $eventID && $entry['key'] === '') {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// Nachgeladene Erkennungen in die Liste uebernehmen. Rueckgabe: Liste geaendert?
+		private function applyDetections(array &$list, string $eventID, string $deviceID, array $detections): bool
+		{
+			$changed = false;
+			foreach ($detections as $det) {
+				if (!is_array($det) || !isset($det['kind'], $det['text'], $det['key'])) {
+					continue;
+				}
+				$kind = (string)$det['kind'];
+				$text = (string)$det['text'];
+				$key = (string)$det['key'];
+				$known = !empty($det['known']);
+				if ($text === '' || $key === '' || !$this->detectionKindEnabled($kind)) {
+					continue;
+				}
+				$placeholder = null;
+				foreach ($list as $index => $entry) {
+					if ($entry['event'] !== $eventID || $entry['kind'] !== $kind) {
+						continue;
+					}
+					if ($entry['key'] === $key) {
+						// bekannte Erkennung: Protect verbessert die Lesung manchmal nachtraeglich
+						if ($entry['text'] !== $text || (bool)$entry['known'] !== $known) {
+							$list[$index]['text'] = $text;
+							$list[$index]['known'] = $known;
+							$this->reportDetection($kind, $text, $known, (string)$entry['device']);
+							$changed = true;
+						}
+						continue 2;
+					}
+					if ($entry['text'] === $text) {
+						continue 2; // dasselbe Kennzeichen / dieselbe Person im selben Ereignis erneut
+					}
+					if ($entry['key'] === '' && $placeholder === null) {
+						$placeholder = $index;
+					}
+				}
+				$time = (int)($det['time'] ?? 0) > 0 ? (int)$det['time'] : time();
+				if ($placeholder !== null) {
+					$list[$placeholder] = array_merge($list[$placeholder], ['key' => $key, 'text' => $text, 'known' => $known, 'time' => $time, 'reported' => true]);
+				} else {
+					$list[] = ['event' => $eventID, 'kind' => $kind, 'key' => $key, 'text' => $text, 'known' => $known, 'device' => $deviceID, 'time' => $time, 'reported' => true];
+				}
+				$this->reportDetection($kind, $text, $known, $deviceID);
+				$changed = true;
+			}
+			return $changed;
+		}
+
+		// Variablen schreiben. Der Text zuletzt: ein Ausloeser darauf findet Kamera und "bekannt" schon aktuell vor.
+		private function reportDetection(string $kind, string $text, bool $known, string $deviceID): void
+		{
+			$prefix = $kind === 'plate' ? 'Plate' : 'Face';
+			if (@$this->GetIDForIdent($prefix . 'Last') === false) {
+				return;
+			}
+			$names = $this->getTileDeviceNameMap();
+			$this->SetValue($prefix . 'Camera', $names[$deviceID] ?? $deviceID);
+			$this->SetValue($prefix . 'Known', $known);
+			$this->SetValue($prefix . 'Last', $text);
+		}
+
 		private function TileKind(): string
 		{
 			return 'events';
@@ -1029,11 +1382,25 @@ require_once __DIR__ . '/../libs/UnifiProtectTile.php';
 					$globals[] = ['type' => $type, 'active' => in_array($type, $activeTypes, true)];
 				}
 			}
-			return [
+			$state = [
 				'name'    => $this->TileDisplayName(),
 				'events'  => $events,
 				'globals' => $globals
 			];
+			if ($this->ReadPropertyBoolean('detectPlates') || $this->ReadPropertyBoolean('detectFaces')) {
+				$detections = [];
+				foreach ($this->readDetections() as $entry) {
+					$detections[] = [
+						'kind'   => (string)$entry['kind'],
+						'text'   => (string)$entry['text'],
+						'known'  => (bool)$entry['known'],
+						'device' => $names[(string)$entry['device']] ?? '',
+						'time'   => (int)$entry['time']
+					];
+				}
+				$state['detections'] = $detections;
+			}
+			return $state;
 		}
 
 		// Geraete-IDs -> Namen aus der konfigurierten Event-Auswahl (fuer die Anzeige in der Kachel)

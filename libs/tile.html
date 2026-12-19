@@ -162,6 +162,10 @@
     .ev .d div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ev .d .s { font-size: 11px; color: var(--muted); }
     .ev .rt { font-size: 11px; color: var(--muted); white-space: nowrap; }
+    /* Zuletzt erkannte Kennzeichen / Gesichter: Icon statt Punkt, gruen = in Protect hinterlegt */
+    .dets { display: flex; flex-direction: column; flex: none; margin-top: .45em; }
+    .ev .ki { width: 16px; text-align: center; flex: none; background: none; color: var(--muted); }
+    .ev .ki.known { color: var(--ok); }
 
     .foot { margin-top: auto; display: flex; gap: .85em; align-items: center; font-size: .76em; color: var(--muted); white-space: nowrap; overflow: hidden; flex: none; }
     .foot span { display: inline-flex; align-items: center; gap: 4px; }
@@ -208,6 +212,11 @@
         return h > 0 ? `${h} ${T('h')} ${m} ${T('min')}` : `${m} ${T('min')}`;
     }
     const since = (seconds) => T('since %s').replace('%s', duration(seconds));
+    // Zeitpunkt: heute nur die Uhrzeit, sonst mit Datum
+    function clock(unix) {
+        const date = new Date(unix * 1000), time = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+        return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' })} ${time}`;
+    }
 
     const head = (iconName, name, sub, status = 'ok') => `<div class="head">
         <div class="ic">${icon(iconName)}<span class="dot ${status}"></span></div>
@@ -370,6 +379,15 @@
                 <span class="dot event"></span>
                 <div class="d"><div>${E(eventLabel(ev.type))}</div><div class="s">${E(ev.device || '')}</div></div>
                 ${ev.start > 0 ? `<span class="rt">${E(since(now - ev.start))}</span>` : ''}</div>`).join('')}</div>`;
+        }
+        // Zuletzt erkannte Kennzeichen und Gesichter. Ohne inoffizielle API fehlt der Text,
+        // dann steht dort nur, dass etwas erkannt wurde.
+        const dets = s.detections || [];
+        if (dets.length) {
+            body += `<div class="dets" data-p="1"><div class="seclbl">${E(T('Recently detected'))}</div>${dets.slice(0, 5).map((d, i) => `<div class="ev ${i === 0 ? 'first' : ''}" ${i > 0 ? 'data-p="2"' : ''}>
+                <i class="fa-light fa-${d.kind === 'plate' ? 'car-side' : 'user'} ki ${d.known ? 'known' : ''}"></i>
+                <div class="d"><div>${E(d.text || T(d.kind === 'plate' ? 'License plate detected' : 'Face detected'))}</div><div class="s">${E(d.device || '')}</div></div>
+                ${d.time > 0 ? `<span class="rt">${E(clock(d.time))}</span>` : ''}</div>`).join('')}</div>`;
         }
         const globals = (s.globals || []);
         if (globals.length) {

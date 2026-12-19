@@ -16,12 +16,14 @@ Empfängt Ereignisse von UniFi Protect in Echtzeit per WebSocket (z.B. Bewegung,
 * Empfang und Verarbeitung von Ereignissen aus UniFi Protect (z.B. Bewegung, smarte Erkennung, Sensor-Events)
 * Automatische Statusvariablen für globale und gerätespezifische Events
 * Konfigurierbares Timeout als Sicherheitsnetz: Events ohne Endemeldung (z.B. Controller-Update während eines laufenden Events) werden automatisch beendet
-* HTML-Kachel für die Kachel-Visualisierung: Anzahl und Liste der aktiven Ereignisse sowie Chips der aktivierten globalen Ereignistypen
+* Erkannte Kennzeichen und Gesichter: eigene Variablen und ein Abschnitt "Zuletzt erkannt" in der Kachel. Kennzeichen bzw. Namen werden über die inoffizielle API des Gateways gelesen; ohne sie wird gemeldet, dass und an welcher Kamera etwas erkannt wurde
+* HTML-Kachel für die Kachel-Visualisierung: Anzahl und Liste der aktiven Ereignisse, zuletzt erkannte Kennzeichen/Gesichter sowie Chips der aktivierten globalen Ereignistypen
 
 ### 2. Voraussetzungen
 
 - IP-Symcon ab Version 8.2
 - UniFi Protect mit aktiviertem API-Zugang und gültigem API-Key
+- Für Kennzeichen und Gesichter: Kamera mit entsprechender Erkennung (in Protect je Kamera aktiviert). Für den Text (Kennzeichen/Name) zusätzlich eine UnifiProtectGateway-Instanz für denselben Controller mit aktivierter inoffizieller API
 
 ### 3. Software-Installation
 
@@ -40,6 +42,8 @@ Unifi Protect Host IP | IP-Adresse der UniFi Protect Installation
 API-Schlüssel         | API Key unter „UniFi Network > Settings > Control Plane > Integrations“ erzeugen
 Anzeigename der Kachel (optional) | Überschreibt nur den Titel der HTML-Kachel; die Instanz wird nicht umbenannt
 Events ohne Endemeldung automatisch beenden nach (s) | Sicherheitsnetz gegen hängende Event-Variablen, Standard 300 s (0 = aus)
+Erkannte Kennzeichen / Erkannte Gesichter | Legt die Variablen für Kennzeichen bzw. Personen an und zeigt die letzten 5 Erkennungen in der Kachel
+Kennzeichen und Namen über die inoffizielle API lesen | Liest Kennzeichen bzw. Namen über das Gateway nach (nur wirksam, wenn dort die inoffizielle API aktiv ist). Der Text steht erst einige Sekunden nach Ereignisbeginn bereit. Ohne diese Option bleiben die Text-Variablen leer
 Variable für globale Ereignisse | Je Ereignistyp (Bewegung, smarte Erkennung, Klingel, Sensor-Events, …) eine globale Boolean-Variable anlegen
 Geräteereignis-Variablen | Liste aller von der API gemeldeten Geräte/Ereignistypen; per Checkbox wird je Eintrag eine eigene Boolean-Variable angelegt
 
@@ -55,6 +59,16 @@ motionGlobal     | Boolean | Globale Bewegungserkennung
 smartGlobal      | Boolean | Globale smarte Erkennung
 sensorGlobal     | Boolean | Globale Sensor-Bewegungserkennung
 EventActive_*    | Boolean | Gerätespezifische Ereignisse
+PlateLast        | String  | Zuletzt erkanntes Kennzeichen (leer ohne inoffizielle API oder wenn nichts gelesen wurde)
+PlateCamera      | String  | Kamera der letzten Kennzeichen-Erkennung
+PlateKnown       | Boolean | Kennzeichen ist in Protect hinterlegt (bekannt / von Interesse)
+FaceLast         | String  | Name der zuletzt erkannten Person (leer, wenn unbekannt oder ohne inoffizielle API)
+FaceCamera       | String  | Kamera der letzten Gesichts-Erkennung
+FaceKnown        | Boolean | Person ist in Protect hinterlegt
+
+Die Kennzeichen- und Personen-Variablen werden bei jeder Erkennung neu geschrieben, auch bei gleichem Wert. Für Automationen deshalb den Auslöser "bei Aktualisierung" auf `PlateLast` bzw. `FaceLast` verwenden; Kamera und "bekannt" sind zu diesem Zeitpunkt bereits aktuell.
+
+Kennzeichen und Namen sind personenbezogene Daten. Das Modul speichert nur die letzten 5 Erkennungen und schreibt sie nicht ins Debug; ob die Variablen archiviert werden, entscheidet der Anwender.
 
 #### Profile
 

@@ -1570,7 +1570,7 @@ declare(strict_types=1);
         return $jtoken;
     }
 
-    private function privApi_http(string $endpoint, string $method, array $postfields, bool $logBody = true)
+    private function privApi_http(string $endpoint, string $method, array $postfields, bool $logBody = true, bool $setStatus = true)
     {
         $host = $this->ReadPropertyString('ServerAddress');
 
@@ -1666,7 +1666,10 @@ declare(strict_types=1);
                     return $body;
                 } else {
                     $this->SendDebug("UnifiPGW", "privApi_http: Request fehlgeschlagen", 0);
-                    $this->SetStatus($httpcode);
+                    // Optionale Zusatzabfragen (z.B. Ereignisdetails) duerfen den Instanzstatus nicht kippen
+                    if ($setStatus) {
+                        $this->SetStatus($httpcode);
+                    }
                     return false;
                 }
                 $retry++;
@@ -1782,6 +1785,71 @@ declare(strict_types=1);
         }
         $sensor = json_decode($body, true);
         return is_array($sensor) ? $sensor : false;
+    }
+
+    /**
+     * Erkannte Kennzeichen und Gesichter eines Ereignisses ueber die inoffizielle API lesen.
+     * Die offizielle API meldet nur, DASS ein Kennzeichen/Gesicht erkannt wurde (smartDetectTypes),
+     * den Text bzw. Namen liefert nur das Ereignis der inoffiziellen API in
+     * metadata.detectedThumbnails. Oeffentlich, weil die Events-Instanz an ihrem eigenen
+     * WebSocket Client haengt und das Gateway nicht ueber den Datenfluss erreicht.
+     *
+     * Rueckgabe: ['available' => bool, 'found' => bool, 'detections' => [[kind, text, known, key, time], ...]]
+     * available=false: inoffizielle API nicht aktiv oder Abruf fehlgeschlagen.
+     * Kennzeichen und Namen sind personenbezogen und werden nicht ins Debug geschrieben.
+     */
+    public function getEventDetections(string $eventID): array
+    {
+        $result = ['available' => false, 'found' => false, 'detections' => []];
+        // Die ID landet in der URL: nur das von Protect verwendete Format zulassen
+        if ($this->privApi_enabled() == false || !preg_match('/^[A-Za-z0-9\-]{1,64}$/', $eventID)) {
+            return $result;
+        }
+        $body = $this->privApi_http('/events/' . $eventID, 'GET', [], false, false);
+        if ($body == false) {
+            return $result;
+        }
+        $event = json_decode($body, true);
+        if (!is_array($event)) {
+            return $result;
+        }
+        $result['available'] = true;
+        $result['found'] = true;
+        foreach (($event['metadata']['detectedThumbnails'] ?? []) as $thumb) {
+            if (!is_array($thumb)) {
+                continue;
+            }
+            $type = (string) ($thumb['type'] ?? '');
+            if ($type !== 'vehicle' && $type !== 'face') {
+                continue;
+            }
+            // Protect ordnet Erkennungen einer Gruppe zu: bekannt (hinterlegt), von Interesse
+            // oder unbekannt. Steht in den Labels als "groupType:<wert>".
+            $groupType = '';
+            foreach (($thumb['labels'] ?? []) as $label) {
+                if (is_string($label) && strpos($label, 'groupType:') === 0) {
+                    $groupType = substr($label, 10);
+                }
+            }
+            $known = in_array($groupType, ['known', 'interest'], true);
+            $read = trim((string) ($thumb['name'] ?? ''));
+            $matched = trim((string) ($thumb['group']['matchedName'] ?? ($thumb['attributes']['matchedName'] ?? '')));
+            // Bei zugeordneten Eintraegen den hinterlegten Namen verwenden: die einzelne
+            // Lesung ist oft unvollstaendig (Teilkennzeichen), die Zuordnung korrigiert das
+            $text = ($known && $matched !== '') ? $matched : ($read !== '' ? $read : $matched);
+            if ($text === '') {
+                continue; // Fahrzeug ohne gelesenes Kennzeichen bzw. Gesicht ohne Namen
+            }
+            $result['detections'][] = [
+                'kind'  => $type === 'vehicle' ? 'plate' : 'face',
+                'text'  => $text,
+                'known' => $known,
+                'key'   => (string) ($thumb['objectId'] ?? ($thumb['croppedId'] ?? $text)),
+                'time'  => intdiv((int) ($thumb['clockBestWall'] ?? ($event['start'] ?? 0)), 1000),
+            ];
+        }
+        $this->SendDebug("UnifiPGW", "getEventDetections: " . count($result['detections']) . " Erkennung(en) mit Text", 0);
+        return $result;
     }
 
     private function privApi_setRecordingMode(string $deviceId, string $recordingMode)

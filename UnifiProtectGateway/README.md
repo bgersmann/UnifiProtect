@@ -39,7 +39,7 @@ Name     | Beschreibung
 -------- | ------------------
 Unifi Geräte-IP    | IP Adresse der Unifi Protect installation
 API-Schlüssel (Öffentliche API, verpflichtend) | API Key "UniFi Protect > Settings > Control Plane > Integrations" erzeugen.
-Inoffizielle API aktivieren | Schaltet die inoffizielle Protect-API frei (Muster nach uiprotect); die Funktionen werden je Gerät einzeln aktiviert (Kamera: Privatsphäre/Aufzeichnungs-Modus, UP-AirQuality: Luftqualitätswerte)
+Inoffizielle API aktivieren | Schaltet die inoffizielle Protect-API frei (Muster nach uiprotect); die Funktionen werden je Gerät einzeln aktiviert (Kamera: Privatsphäre/Aufzeichnungs-Modus, UP-AirQuality: Luftqualitätswerte) Die Events-Instanz liest darüber außerdem erkannte Kennzeichen und Namen.
 Lokaler UniFi-Benutzer / Passwort | Zugangsdaten eines lokalen UniFi-Benutzers für die inoffizielle API
 Anwendungsversion anzeigen |  Erzeugt eine Variable mit der aktuellen Unifi Protect Version.
 
